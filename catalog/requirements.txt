@@ -1,0 +1,4 @@
+fastapi
+uvicorn
+faker
+pydantic>=2,<3
