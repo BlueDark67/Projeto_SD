@@ -40,8 +40,8 @@ services:
     image: rabbitmq:3.13-management
     container_name: rabbitmq
     environment:
-      RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER:-ticketmei}
-      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:-ticketmei}
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER:?}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:?}
     ports:
       - "5672:5672"
       - "15672:15672"
@@ -62,7 +62,7 @@ services:
     build: ./notification
     container_name: notification
     environment:
-      RABBITMQ_URL: amqp://${RABBITMQ_USER:-ticketmei}:${RABBITMQ_PASSWORD:-ticketmei}@rabbitmq:5672/
+      RABBITMQ_URL: amqp://${RABBITMQ_USER:?}:${RABBITMQ_PASSWORD:?}@rabbitmq:5672/
       RABBITMQ_QUEUE: order_created
     ports:
       - "8003:8003"
@@ -82,7 +82,7 @@ services:
     build: ./order
     container_name: order
     environment:
-      RABBITMQ_URL: amqp://${RABBITMQ_USER:-ticketmei}:${RABBITMQ_PASSWORD:-ticketmei}@rabbitmq:5672/
+      RABBITMQ_URL: amqp://${RABBITMQ_USER:?}:${RABBITMQ_PASSWORD:?}@rabbitmq:5672/
       RABBITMQ_QUEUE: order_created
     ports:
       - "8002:8002"

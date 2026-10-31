@@ -229,15 +229,17 @@ Não há repetição automática dessas mensagens rejeitadas. Sem configuração
 | `RABBITMQ_URL` | Sem valor; obrigatória | URL AMQP com credenciais, endereço, porta e virtual host |
 | `RABBITMQ_QUEUE` | `order_created` | Nome da fila consumida |
 
-As variáveis são lidas do ambiente no arranque; ficheiros `.env` não são carregados automaticamente. O consumidor declara a fila com `durable=True` e usa `prefetch_count=1`. O nome e as propriedades da fila devem coincidir com os definidos na infraestrutura RabbitMQ.
+As variáveis são lidas do ambiente no arranque; a execução local direta não carrega
+ficheiros `.env` automaticamente. O consumidor declara a fila com `durable=True`
+e usa `prefetch_count=1`. O nome e as propriedades da fila devem coincidir com os
+definidos na infraestrutura RabbitMQ.
 
 Comandos para **Git Bash no Windows, na raiz do repositório**, usando o ambiente virtual descrito na secção Catalog:
 
 ```bash
 ./.venv/Scripts/python.exe -m pip install -r notification/requirements.txt
 
-# Substituir pelos dados reais do RabbitMQ; valores apenas ilustrativos:
-export RABBITMQ_URL='amqp://utilizador:password@localhost:5672/'
+# Definir RABBITMQ_URL no ambiente com as credenciais locais e o broker em localhost.
 export RABBITMQ_QUEUE='order_created'
 
 ./.venv/Scripts/python.exe -m uvicorn main:app --app-dir notification --reload --host 127.0.0.1 --port 8003
