@@ -2,9 +2,9 @@
 
 Projeto de Sistemas Distribuídos — TicketMEI, plataforma de venda de bilhetes para eventos.
 
-## Fase 1 — Gateway, Catalog e monitorização
+## Stack Docker Compose
 
-Na raiz do repositório, iniciar os serviços e a monitorização com Docker Compose:
+Na raiz do repositório, iniciar os serviços disponíveis, RabbitMQ e monitorização:
 
 ```bash
 docker compose config --quiet
@@ -13,8 +13,9 @@ docker compose ps
 ```
 
 O Gateway encaminha `GET /events` para o Catalog através da rede interna do Compose.
-O Prometheus recolhe as métricas dos dois serviços a cada cinco segundos.
-O Grafana provisiona automaticamente a datasource Prometheus e o dashboard da fase 1.
+O Notification consome a fila durável `order_created` no RabbitMQ.
+O Prometheus recolhe métricas do Gateway, Catalog, Notification e RabbitMQ a cada cinco segundos.
+O Grafana provisiona automaticamente a datasource Prometheus e o dashboard.
 
 | Serviço | Endereço local |
 |---|---|
@@ -23,10 +24,14 @@ O Grafana provisiona automaticamente a datasource Prometheus e o dashboard da fa
 | Métricas do Gateway | <http://localhost:8000/metrics> |
 | Catalog | <http://localhost:8001> |
 | Métricas do Catalog | <http://localhost:8001/metrics> |
+| Notification | <http://localhost:8003/metrics> |
+| RabbitMQ Management | <http://localhost:15672> |
+| Métricas RabbitMQ | <http://localhost:15692/metrics> |
 | Prometheus | <http://localhost:9090> |
 | Grafana | <http://localhost:3000> |
 
-Abrir o dashboard **TicketMEI Metrics** na pasta **Monitoring** no Grafana. Estão incluídos painéis de pedidos por segundo, latências p95 e p99 e taxa de erros HTTP para o Gateway e para o Catalog. Para encerrar os serviços, executar `docker compose down`; os dados persistentes do Prometheus e Grafana permanecem nos volumes do Compose.
+Abrir o dashboard **TicketMEI Metrics** na pasta **Monitoring** no Grafana. Para
+parar os serviços sem apagar os dados persistentes, executar `docker compose down`.
 
 ## Catalog — Fase 1
 
