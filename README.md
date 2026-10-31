@@ -2,6 +2,32 @@
 
 Projeto de Sistemas Distribuídos — TicketMEI, plataforma de venda de bilhetes para eventos.
 
+## Fase 1 — Gateway, Catalog e monitorização
+
+Na raiz do repositório, iniciar os serviços e a monitorização com Docker Compose:
+
+```bash
+docker compose config --quiet
+docker compose up -d --build
+docker compose ps
+```
+
+O Gateway encaminha `GET /events` para o Catalog através da rede interna do Compose.
+O Prometheus recolhe as métricas dos dois serviços a cada cinco segundos.
+O Grafana provisiona automaticamente a datasource Prometheus e o dashboard da fase 1.
+
+| Serviço | Endereço local |
+|---|---|
+| API Gateway | <http://localhost:8000> |
+| Eventos (via Gateway) | <http://localhost:8000/events> |
+| Métricas do Gateway | <http://localhost:8000/metrics> |
+| Catalog | <http://localhost:8001> |
+| Métricas do Catalog | <http://localhost:8001/metrics> |
+| Prometheus | <http://localhost:9090> |
+| Grafana | <http://localhost:3000> |
+
+Abrir o dashboard **TicketMEI Metrics** na pasta **Monitoring** no Grafana. Estão incluídos painéis de pedidos por segundo, latências p95 e p99 e taxa de erros HTTP para o Gateway e para o Catalog. Para encerrar os serviços, executar `docker compose down`; os dados persistentes do Prometheus e Grafana permanecem nos volumes do Compose.
+
 ## Catalog — Fase 1
 
 O Catalog disponibiliza os metadados estáticos dos eventos e as métricas do serviço. É uma aplicação FastAPI independente do API Gateway, com execução na porta **8001**.
@@ -34,7 +60,7 @@ catalog/
 └── compose.yaml                # Execução isolada do Catalog
 ```
 
-### Executar com Docker
+### Executar apenas o Catalog
 
 É necessário ter Docker Desktop iniciado, com o motor Linux disponível, e Docker Compose. Não é necessário instalar as dependências Python no Windows para esta modalidade.
 
