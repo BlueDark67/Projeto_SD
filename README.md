@@ -167,6 +167,138 @@ O middleware mede pedidos bem-sucedidos e erros. O endpoint de detalhe usa a lab
 
 Este Compose executa apenas o Catalog. Na integração do grupo, Gateway e Catalog deverão partilhar uma rede Docker e o Gateway deverá receber `CATALOG_URL=http://catalog:8001`. O Prometheus deverá recolher `http://catalog:8001/metrics` nessa rede. A configuração conjunta do Compose, Prometheus e Grafana é uma etapa separada.
 
+## Notification — Fase 2
+
+O Notification consome mensagens `OrderCreated` do RabbitMQ, simula o envio de um email durante **100 ms** e regista o resultado nos logs. Executa como aplicação FastAPI independente na porta **8003**, com um consumidor assíncrono gerido pelo `lifespan` da aplicação. Não envia emails reais nem utiliza uma base de dados.
+
+### Tecnologias e organização
+
+- FastAPI e Uvicorn para o endpoint HTTP.
+- `aio-pika` para comunicação assíncrona com RabbitMQ.
+- Pydantic para validar as mensagens recebidas.
+- `prometheus-client` para as métricas de processamento.
+- `asyncio` e `logging`, da biblioteca padrão Python, para simulação e logs.
+
+```text
+notification/
+├── main.py                     # Arranque e encerramento do consumidor
+├── config.py                   # Configuração por variáveis de ambiente
+├── controller/                 # Endpoint de métricas
+├── consumers/                  # Ligação RabbitMQ e processamento das mensagens
+├── model/                      # Modelo Pydantic OrderCreated
+├── services/                   # Simulação de envio, logs e instrumentação
+├── monitoring/                 # Counter e Histogram
+├── tests/                      # Scripts de validação local sem RabbitMQ
+├── requirements.txt
+├── Dockerfile
+├── .dockerignore
+└── compose.yaml                # Template local; integração RabbitMQ pendente
+```
+
+### Contrato da mensagem e processamento
+
+O contrato atual é **provisório**, a alinhar com o serviço Order:
+
+```json
+{
+  "type": "OrderCreated",
+  "order_id": "123",
+  "email": "cliente@example.com"
+}
+```
+
+`type` deve ser exatamente `OrderCreated`; `order_id` e `email` devem ser strings não vazias. O modelo atual não valida o formato do email nem rejeita strings compostas apenas por espaços. A origem do email deve ser acordada com a implementação de Order.
+
+1. O consumidor valida o JSON recebido com o modelo `OrderCreated`.
+2. O serviço simula o envio com `await asyncio.sleep(0.1)`.
+3. Em sucesso, regista `order_id` e `status=SENT` nos logs e incrementa o contador correspondente.
+4. Em falha de processamento, regista a exceção e `status=FAILED`, incrementa o contador e propaga o erro ao consumidor.
+5. O consumidor confirma o sucesso com `ack()`; mensagens inválidas ou falhas de processamento são rejeitadas com `reject(requeue=False)`.
+
+Não há repetição automática dessas mensagens rejeitadas. Sem configuração de encaminhamento para uma fila de mensagens rejeitadas (dead-letter), são descartadas. Esta política deve ser acordada com o grupo antes da integração. Não existe deduplicação de mensagens atualmente.
+
+### Configuração e desenvolvimento local
+
+| Variável | Valor por omissão | Finalidade |
+|---|---|---|
+| `RABBITMQ_URL` | Sem valor; obrigatória | URL AMQP com credenciais, endereço, porta e virtual host |
+| `RABBITMQ_QUEUE` | `order_created` | Nome da fila consumida |
+
+As variáveis são lidas do ambiente no arranque; ficheiros `.env` não são carregados automaticamente. O consumidor declara a fila com `durable=True` e usa `prefetch_count=1`. O nome e as propriedades da fila devem coincidir com os definidos na infraestrutura RabbitMQ.
+
+Comandos para **Git Bash no Windows, na raiz do repositório**, usando o ambiente virtual descrito na secção Catalog:
+
+```bash
+./.venv/Scripts/python.exe -m pip install -r notification/requirements.txt
+
+# Substituir pelos dados reais do RabbitMQ; valores apenas ilustrativos:
+export RABBITMQ_URL='amqp://utilizador:password@localhost:5672/'
+export RABBITMQ_QUEUE='order_created'
+
+./.venv/Scripts/python.exe -m uvicorn main:app --app-dir notification --reload --host 127.0.0.1 --port 8003
+```
+
+Para execução local, `localhost:5672` pressupõe RabbitMQ acessível no PC nessa porta. A ligação é aberta antes de a aplicação aceitar pedidos: sem `RABBITMQ_URL` ou sem ligação inicial ao broker, o arranque falha e `/metrics` fica indisponível. No encerramento, a aplicação fecha a ligação. A ligação usa `connect_robust()` para recuperação após desconexões.
+
+### Endpoints e métricas
+
+| Método | Endpoint | Finalidade |
+|---|---|---|
+| GET | `/metrics` | Métricas em formato Prometheus |
+| GET | `/docs` | Documentação interativa da API |
+
+Após o arranque completo:
+
+```bash
+curl.exe http://localhost:8003/metrics
+```
+
+| Métrica | Tipo | Labels |
+|---|---|---|
+| `notifications_processed_total` | Counter | `status` (`SENT` ou `FAILED`) |
+| `notification_processing_duration_seconds` | Histogram | Sem labels |
+
+O histograma mede o processamento do serviço, incluindo os 100 ms simulados, tanto em sucesso como em falha. Não mede o tempo de espera na fila. Mensagens rejeitadas na validação não entram nas métricas de processamento. As séries do contador por estado aparecem quando esse estado é observado; os valores reiniciam com o processo. Para o histograma, são expostas séries `_bucket`, `_sum` e `_count`.
+
+### Testes locais sem RabbitMQ
+
+Executar os scripts como módulos, a partir da pasta `notification`, para resolver os imports do serviço:
+
+```bash
+cd notification
+../.venv/Scripts/python.exe -m tests.test_order_created
+../.venv/Scripts/python.exe -m tests.test_notification
+../.venv/Scripts/python.exe -m tests.test_order_created_consumer
+cd ..
+```
+
+- `test_order_created`: valida uma mensagem correta e rejeita tipo incorreto, identificador vazio e email em falta.
+- `test_notification`: executa um sucesso e uma falha simulada, imprimindo contadores `SENT=1`, `FAILED=1` e duas observações de duração.
+- `test_order_created_consumer`: verifica, com mocks, a confirmação após sucesso e a rejeição após mensagem inválida ou falha no serviço.
+
+Os tracebacks registados para os casos de erro simulados são esperados. As métricas destes scripts pertencem ao respetivo processo e não são partilhadas com uma instância Uvicorn em execução.
+
+### Docker e integração do grupo
+
+Com Docker Desktop iniciado e o motor Linux disponível, construir a imagem **na raiz do repositório**:
+
+```bash
+docker build -t ticketmei-notification:local ./notification
+```
+
+A construção não precisa de RabbitMQ nem das dependências instaladas no `.venv`. O arranque do contentor precisa de RabbitMQ acessível e das variáveis de ambiente.
+
+Para a integração no Compose global, configurar:
+
+- Build com contexto `./notification` e porta interna `8003`.
+- `RABBITMQ_URL` com o hostname do serviço RabbitMQ na rede Docker, credenciais e virtual host acordados.
+- `RABBITMQ_QUEUE` com o nome acordado e fila compatível com `durable=True`.
+- Disponibilidade do RabbitMQ antes do arranque do Notification.
+- Target Prometheus `notification:8003`, com caminho `/metrics`, se o serviço Compose se chamar `notification`.
+- Dashboards para notificações por estado e duração do processamento; métricas do tamanho da fila são recolhidas no RabbitMQ.
+
+O `notification/compose.yaml` gerado pelo `docker init` é apenas um template: ainda não fornece a configuração RabbitMQ necessária. Os testes locais com mocks não substituem a validação do consumo real, da execução do contentor e do fluxo Gateway → Order → RabbitMQ → Notification, que continua pendente de integração.
+
 ## Trabalho realizado por
 
 | Nome | Número de aluno |
