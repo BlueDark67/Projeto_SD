@@ -4,3 +4,4 @@ uvicorn
 pydantic>=2,<3
 prometheus-client
 aio-pika
+email-validator
