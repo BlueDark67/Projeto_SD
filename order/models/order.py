@@ -12,14 +12,14 @@ class OrderStatus(str, Enum):
 
 
 class OrderCreate(BaseModel):
-    event_id: str = Field(min_length=1)
+    event_id: int = Field(gt=0)
     quantity: int = Field(gt=0)
     email: EmailStr
 
 
 class OrderResponse(BaseModel):
     order_id: UUID
-    event_id: str
+    event_id: int
     quantity: int
     email: EmailStr
     status: OrderStatus
