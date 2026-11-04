@@ -1,15 +1,19 @@
 
+import logging
 from uuid import UUID, uuid4
 
 from fastapi import FastAPI, HTTPException, status
 from fastapi.responses import Response
 from prometheus_client import generate_latest, CONTENT_TYPE_LATEST
 
+from messaging.publisher import publish_order_created
 from models.order import OrderCreate, OrderResponse, OrderStatus
 from monitoring.metrics import orders_initiated_total
 
 
 app = FastAPI(title="TicketMEI Order Service")
+
+logger = logging.getLogger(__name__)
 
 # Armazenamento temporario em memoria
 orders: dict[UUID, OrderResponse] = {}
@@ -25,7 +29,7 @@ def home():
     response_model=OrderResponse,
     status_code=status.HTTP_201_CREATED
 )
-def create_order(order: OrderCreate):
+async def create_order(order: OrderCreate):
     order_id = uuid4()
 
     new_order = OrderResponse(
@@ -36,6 +40,18 @@ def create_order(order: OrderCreate):
         status=OrderStatus.PENDING
     )
 
+    # Publicar o evento no RabbitMQ
+    try:
+        await publish_order_created(new_order)
+    except Exception:
+        logger.exception("Failed to publish OrderCreated")
+
+        raise HTTPException(
+            status_code=503,
+            detail="Message broker unavailable"
+        )
+
+    # Registar a compra apos a publicacao
     orders[order_id] = new_order
 
     orders_initiated_total.labels(
