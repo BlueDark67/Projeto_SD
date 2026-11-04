@@ -2,9 +2,9 @@
 
 Projeto de Sistemas Distribuídos — TicketMEI, plataforma de venda de bilhetes para eventos.
 
-## Fase 1 — Gateway, Catalog e monitorização
+## Stack Docker Compose
 
-Na raiz do repositório, iniciar os serviços e a monitorização com Docker Compose:
+Na raiz do repositório, iniciar os serviços disponíveis, RabbitMQ e monitorização:
 
 ```bash
 docker compose config --quiet
@@ -13,8 +13,9 @@ docker compose ps
 ```
 
 O Gateway encaminha `GET /events` para o Catalog através da rede interna do Compose.
-O Prometheus recolhe as métricas dos dois serviços a cada cinco segundos.
-O Grafana provisiona automaticamente a datasource Prometheus e o dashboard da fase 1.
+O Notification consome a fila durável `order_created` no RabbitMQ.
+O Prometheus recolhe métricas do Gateway, Catalog, Notification e RabbitMQ a cada cinco segundos.
+O Grafana provisiona automaticamente a datasource Prometheus e o dashboard.
 
 | Serviço | Endereço local |
 |---|---|
@@ -23,10 +24,14 @@ O Grafana provisiona automaticamente a datasource Prometheus e o dashboard da fa
 | Métricas do Gateway | <http://localhost:8000/metrics> |
 | Catalog | <http://localhost:8001> |
 | Métricas do Catalog | <http://localhost:8001/metrics> |
+| Notification | <http://localhost:8003/metrics> |
+| RabbitMQ Management | <http://localhost:15672> |
+| Métricas RabbitMQ | <http://localhost:15692/metrics> |
 | Prometheus | <http://localhost:9090> |
 | Grafana | <http://localhost:3000> |
 
-Abrir o dashboard **TicketMEI Metrics** na pasta **Monitoring** no Grafana. Estão incluídos painéis de pedidos por segundo, latências p95 e p99 e taxa de erros HTTP para o Gateway e para o Catalog. Para encerrar os serviços, executar `docker compose down`; os dados persistentes do Prometheus e Grafana permanecem nos volumes do Compose.
+Abrir o dashboard **TicketMEI Metrics** na pasta **Monitoring** no Grafana. Para
+parar os serviços sem apagar os dados persistentes, executar `docker compose down`.
 
 ## Catalog — Fase 1
 
@@ -224,15 +229,17 @@ Não há repetição automática dessas mensagens rejeitadas. Sem configuração
 | `RABBITMQ_URL` | Sem valor; obrigatória | URL AMQP com credenciais, endereço, porta e virtual host |
 | `RABBITMQ_QUEUE` | `order_created` | Nome da fila consumida |
 
-As variáveis são lidas do ambiente no arranque; ficheiros `.env` não são carregados automaticamente. O consumidor declara a fila com `durable=True` e usa `prefetch_count=1`. O nome e as propriedades da fila devem coincidir com os definidos na infraestrutura RabbitMQ.
+As variáveis são lidas do ambiente no arranque; a execução local direta não carrega
+ficheiros `.env` automaticamente. O consumidor declara a fila com `durable=True`
+e usa `prefetch_count=1`. O nome e as propriedades da fila devem coincidir com os
+definidos na infraestrutura RabbitMQ.
 
 Comandos para **Git Bash no Windows, na raiz do repositório**, usando o ambiente virtual descrito na secção Catalog:
 
 ```bash
 ./.venv/Scripts/python.exe -m pip install -r notification/requirements.txt
 
-# Substituir pelos dados reais do RabbitMQ; valores apenas ilustrativos:
-export RABBITMQ_URL='amqp://utilizador:password@localhost:5672/'
+# Definir RABBITMQ_URL no ambiente com as credenciais locais e o broker em localhost.
 export RABBITMQ_QUEUE='order_created'
 
 ./.venv/Scripts/python.exe -m uvicorn main:app --app-dir notification --reload --host 127.0.0.1 --port 8003

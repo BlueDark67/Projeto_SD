@@ -19,208 +19,140 @@
   "graphTooltip": 0,
   "panels": [
     {
-      "datasource": {
-        "type": "prometheus",
-        "uid": "prometheus"
-      },
-      "fieldConfig": {
-        "defaults": {
-          "unit": "reqps"
-        },
-        "overrides": []
-      },
-      "gridPos": {
-        "h": 8,
-        "w": 12,
-        "x": 0,
-        "y": 0
-      },
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "fieldConfig": {"defaults": {"unit": "reqps"}, "overrides": []},
+      "gridPos": {"h": 8, "w": 12, "x": 0, "y": 0},
       "id": 1,
       "options": {
-        "legend": {
-          "displayMode": "list",
-          "placement": "bottom",
-          "showLegend": true
-        },
-        "tooltip": {
-          "mode": "single",
-          "sort": "none"
-        }
+        "legend": {"displayMode": "list", "placement": "bottom", "showLegend": true},
+        "tooltip": {"mode": "single", "sort": "none"}
       },
       "targets": [
-        {
-          "editorMode": "code",
-          "expr": "sum(rate(gateway_requests_total{endpoint!=\"/metrics\"}[5m]))",
-          "legendFormat": "API Gateway",
-          "range": true,
-          "refId": "A"
-        },
-        {
-          "editorMode": "code",
-          "expr": "sum(rate(catalog_requests_total{endpoint!=\"/metrics\"}[5m]))",
-          "legendFormat": "Catalog",
-          "range": true,
-          "refId": "B"
-        }
+        {"editorMode": "code", "expr": "sum(rate(gateway_requests_total{endpoint!=\"/metrics\"}[5m]))", "legendFormat": "API Gateway", "range": true, "refId": "A"},
+        {"editorMode": "code", "expr": "sum(rate(catalog_requests_total{endpoint!=\"/metrics\"}[5m]))", "legendFormat": "Catalog", "range": true, "refId": "B"}
       ],
-      "title": "Pedidos por segundo (RPS)",
+      "title": "Requests por segundo (RPS)",
       "type": "timeseries"
     },
     {
-      "datasource": {
-        "type": "prometheus",
-        "uid": "prometheus"
-      },
-      "fieldConfig": {
-        "defaults": {
-          "unit": "s"
-        },
-        "overrides": []
-      },
-      "gridPos": {
-        "h": 8,
-        "w": 12,
-        "x": 12,
-        "y": 0
-      },
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "fieldConfig": {"defaults": {"unit": "s"}, "overrides": []},
+      "gridPos": {"h": 8, "w": 12, "x": 12, "y": 0},
       "id": 2,
       "options": {
-        "legend": {
-          "displayMode": "list",
-          "placement": "bottom",
-          "showLegend": true
-        },
-        "tooltip": {
-          "mode": "single",
-          "sort": "none"
-        }
+        "legend": {"displayMode": "list", "placement": "bottom", "showLegend": true},
+        "tooltip": {"mode": "single", "sort": "none"}
       },
       "targets": [
-        {
-          "editorMode": "code",
-          "expr": "histogram_quantile(0.95, sum by (le) (rate(gateway_request_duration_seconds_bucket{endpoint!=\"/metrics\"}[5m])))",
-          "legendFormat": "API Gateway",
-          "range": true,
-          "refId": "A"
-        },
-        {
-          "editorMode": "code",
-          "expr": "histogram_quantile(0.95, sum by (le) (rate(catalog_request_duration_seconds_bucket{endpoint!=\"/metrics\"}[5m])))",
-          "legendFormat": "Catalog",
-          "range": true,
-          "refId": "B"
-        }
+        {"editorMode": "code", "expr": "histogram_quantile(0.95, sum by (le) (rate(gateway_request_duration_seconds_bucket{endpoint!=\"/metrics\"}[5m])))", "legendFormat": "API Gateway", "range": true, "refId": "A"},
+        {"editorMode": "code", "expr": "histogram_quantile(0.95, sum by (le) (rate(catalog_request_duration_seconds_bucket{endpoint!=\"/metrics\"}[5m])))", "legendFormat": "Catalog", "range": true, "refId": "B"}
       ],
       "title": "Latência p95",
       "type": "timeseries"
     },
     {
-      "datasource": {
-        "type": "prometheus",
-        "uid": "prometheus"
-      },
-      "fieldConfig": {
-        "defaults": {
-          "unit": "s"
-        },
-        "overrides": []
-      },
-      "gridPos": {
-        "h": 8,
-        "w": 12,
-        "x": 0,
-        "y": 8
-      },
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "fieldConfig": {"defaults": {"unit": "s"}, "overrides": []},
+      "gridPos": {"h": 8, "w": 12, "x": 0, "y": 8},
       "id": 3,
       "options": {
-        "legend": {
-          "displayMode": "list",
-          "placement": "bottom",
-          "showLegend": true
-        },
-        "tooltip": {
-          "mode": "single",
-          "sort": "none"
-        }
+        "legend": {"displayMode": "list", "placement": "bottom", "showLegend": true},
+        "tooltip": {"mode": "single", "sort": "none"}
       },
       "targets": [
-        {
-          "editorMode": "code",
-          "expr": "histogram_quantile(0.99, sum by (le) (rate(gateway_request_duration_seconds_bucket{endpoint!=\"/metrics\"}[5m])))",
-          "legendFormat": "API Gateway",
-          "range": true,
-          "refId": "A"
-        },
-        {
-          "editorMode": "code",
-          "expr": "histogram_quantile(0.99, sum by (le) (rate(catalog_request_duration_seconds_bucket{endpoint!=\"/metrics\"}[5m])))",
-          "legendFormat": "Catalog",
-          "range": true,
-          "refId": "B"
-        }
+        {"editorMode": "code", "expr": "histogram_quantile(0.99, sum by (le) (rate(gateway_request_duration_seconds_bucket{endpoint!=\"/metrics\"}[5m])))", "legendFormat": "API Gateway", "range": true, "refId": "A"},
+        {"editorMode": "code", "expr": "histogram_quantile(0.99, sum by (le) (rate(catalog_request_duration_seconds_bucket{endpoint!=\"/metrics\"}[5m])))", "legendFormat": "Catalog", "range": true, "refId": "B"}
       ],
       "title": "Latência p99",
       "type": "timeseries"
     },
     {
-      "datasource": {
-        "type": "prometheus",
-        "uid": "prometheus"
-      },
-      "fieldConfig": {
-        "defaults": {
-          "unit": "percent"
-        },
-        "overrides": []
-      },
-      "gridPos": {
-        "h": 8,
-        "w": 12,
-        "x": 12,
-        "y": 8
-      },
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "fieldConfig": {"defaults": {"unit": "percent"}, "overrides": []},
+      "gridPos": {"h": 8, "w": 12, "x": 12, "y": 8},
       "id": 4,
       "options": {
-        "legend": {
-          "displayMode": "list",
-          "placement": "bottom",
-          "showLegend": true
-        },
-        "tooltip": {
-          "mode": "single",
-          "sort": "none"
-        }
+        "legend": {"displayMode": "list", "placement": "bottom", "showLegend": true},
+        "tooltip": {"mode": "single", "sort": "none"}
       },
       "targets": [
-        {
-          "editorMode": "code",
-          "expr": "(sum(rate(gateway_requests_total{endpoint!=\"/metrics\",http_status=~\"4..|5..\"}[5m])) or vector(0)) / clamp_min(sum(rate(gateway_requests_total{endpoint!=\"/metrics\"}[5m])), 1e-9)",
-          "legendFormat": "API Gateway",
-          "range": true,
-          "refId": "A"
-        },
-        {
-          "editorMode": "code",
-          "expr": "(sum(rate(catalog_requests_total{endpoint!=\"/metrics\",http_status=~\"4..|5..\"}[5m])) or vector(0)) / clamp_min(sum(rate(catalog_requests_total{endpoint!=\"/metrics\"}[5m])), 1e-9)",
-          "legendFormat": "Catalog",
-          "range": true,
-          "refId": "B"
-        }
+        {"editorMode": "code", "expr": "(sum(rate(gateway_requests_total{endpoint!=\"/metrics\",http_status=~\"4..|5..\"}[5m])) or vector(0)) / clamp_min(sum(rate(gateway_requests_total{endpoint!=\"/metrics\"}[5m])), 1e-9)", "legendFormat": "API Gateway", "range": true, "refId": "A"},
+        {"editorMode": "code", "expr": "(sum(rate(catalog_requests_total{endpoint!=\"/metrics\",http_status=~\"4..|5..\"}[5m])) or vector(0)) / clamp_min(sum(rate(catalog_requests_total{endpoint!=\"/metrics\"}[5m])), 1e-9)", "legendFormat": "Catalog", "range": true, "refId": "B"}
       ],
       "title": "Taxa de erros HTTP (4xx + 5xx)",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "fieldConfig": {"defaults": {"unit": "short"}, "overrides": []},
+      "gridPos": {"h": 8, "w": 12, "x": 0, "y": 16},
+      "id": 5,
+      "options": {
+        "legend": {"displayMode": "list", "placement": "bottom", "showLegend": true},
+        "tooltip": {"mode": "single", "sort": "none"}
+      },
+      "targets": [
+        {"editorMode": "code", "expr": "sum by (status) (increase(orders_initiated_total[5m]))", "legendFormat": "{{status}}", "range": true, "refId": "A"}
+      ],
+      "title": "Compras iniciadas por estado (últimos 5 min)",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "fieldConfig": {"defaults": {"unit": "short"}, "overrides": []},
+      "gridPos": {"h": 8, "w": 12, "x": 12, "y": 16},
+      "id": 6,
+      "options": {
+        "legend": {"displayMode": "list", "placement": "bottom", "showLegend": true},
+        "tooltip": {"mode": "single", "sort": "none"}
+      },
+      "targets": [
+        {"editorMode": "code", "expr": "sum by (status) (increase(notifications_processed_total[5m]))", "legendFormat": "{{status}}", "range": true, "refId": "A"}
+      ],
+      "title": "Notificações processadas por estado (últimos 5 min)",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "fieldConfig": {"defaults": {"unit": "s"}, "overrides": []},
+      "gridPos": {"h": 8, "w": 12, "x": 0, "y": 24},
+      "id": 7,
+      "options": {
+        "legend": {"displayMode": "list", "placement": "bottom", "showLegend": true},
+        "tooltip": {"mode": "single", "sort": "none"}
+      },
+      "targets": [
+        {"editorMode": "code", "expr": "histogram_quantile(0.95, sum by (le) (rate(notification_processing_duration_seconds_bucket[5m])))", "legendFormat": "p95", "range": true, "refId": "A"},
+        {"editorMode": "code", "expr": "rate(notification_processing_duration_seconds_sum[5m]) / clamp_min(rate(notification_processing_duration_seconds_count[5m]), 1e-9)", "legendFormat": "Média", "range": true, "refId": "B"}
+      ],
+      "title": "Duração do processamento das notificações",
+      "type": "timeseries"
+    },
+    {
+      "datasource": {"type": "prometheus", "uid": "prometheus"},
+      "fieldConfig": {"defaults": {"unit": "short"}, "overrides": []},
+      "gridPos": {"h": 8, "w": 12, "x": 12, "y": 24},
+      "id": 8,
+      "options": {
+        "legend": {"displayMode": "list", "placement": "bottom", "showLegend": true},
+        "tooltip": {"mode": "single", "sort": "none"}
+      },
+      "targets": [
+        {"editorMode": "code", "expr": "rabbitmq_queue_messages_ready{queue=\"order_created\",vhost=\"/\"}", "legendFormat": "Prontas", "range": true, "refId": "A"},
+        {"editorMode": "code", "expr": "rabbitmq_queue_messages_unacked{queue=\"order_created\",vhost=\"/\"}", "legendFormat": "Não confirmadas", "range": true, "refId": "B"}
+      ],
+      "title": "Mensagens na fila order_created",
       "type": "timeseries"
     }
   ],
   "refresh": "5s",
   "schemaVersion": 39,
-  "time": {
-    "from": "now-1h",
-    "to": "now"
-  },
+  "tags": ["ticketmei", "phase-2"],
+  "time": {"from": "now-1h", "to": "now"},
   "timepicker": {},
   "timezone": "browser",
   "title": "TicketMEI Metrics",
   "uid": "ticketmei-phase1",
-  "version": 1,
+  "version": 2,
   "weekStart": ""
 }
