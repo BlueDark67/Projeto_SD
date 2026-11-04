@@ -5,6 +5,7 @@ from fastapi.responses import Response
 from prometheus_client import generate_latest, CONTENT_TYPE_LATEST
 
 from controllers.events_controller import router as events_router
+from controllers.orders_controller import router as orders_router
 from monitoring.metrics import (
     gateway_requests_total,
     gateway_request_duration_seconds
@@ -13,6 +14,7 @@ from monitoring.metrics import (
 app = FastAPI(title="TicketMEI API Gateway")
 
 app.include_router(events_router)
+app.include_router(orders_router) 
 
 
 @app.middleware("http")
