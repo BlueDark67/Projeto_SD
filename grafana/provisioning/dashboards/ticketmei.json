@@ -138,8 +138,9 @@
         "tooltip": {"mode": "single", "sort": "none"}
       },
       "targets": [
-        {"editorMode": "code", "expr": "rabbitmq_queue_messages_ready{queue=\"order_created\",vhost=\"/\"}", "legendFormat": "Prontas", "range": true, "refId": "A"},
-        {"editorMode": "code", "expr": "rabbitmq_queue_messages_unacked{queue=\"order_created\",vhost=\"/\"}", "legendFormat": "Não confirmadas", "range": true, "refId": "B"}
+        {"editorMode": "code", "expr": "rabbitmq_detailed_queue_messages{queue=\"order_created\",vhost=\"/\"}", "legendFormat": "Total na fila", "range": true, "refId": "A"},
+        {"editorMode": "code", "expr": "rabbitmq_detailed_queue_messages_ready{queue=\"order_created\",vhost=\"/\"}", "legendFormat": "Prontas", "range": true, "refId": "B"},
+        {"editorMode": "code", "expr": "rabbitmq_detailed_queue_messages_unacked{queue=\"order_created\",vhost=\"/\"}", "legendFormat": "Não confirmadas", "range": true, "refId": "C"}
       ],
       "title": "Mensagens na fila order_created",
       "type": "timeseries"
@@ -153,6 +154,6 @@
   "timezone": "browser",
   "title": "TicketMEI Metrics",
   "uid": "ticketmei-phase1",
-  "version": 2,
+  "version": 3,
   "weekStart": ""
 }
