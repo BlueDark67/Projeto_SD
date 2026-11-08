@@ -4,11 +4,17 @@ Projeto de Sistemas Distribuídos — TicketMEI, plataforma de venda de bilhetes
 
 ## Stack Docker Compose
 
+Com Docker Desktop iniciado no modo de contentores Linux, criar um ficheiro
+`.env` na raiz com `RABBITMQ_USER` e `RABBITMQ_PASSWORD`, usando as credenciais
+locais do broker. O Compose lê esse ficheiro automaticamente; não o versionar.
+Se já existir um volume RabbitMQ inicializado, manter as credenciais desse broker:
+alterar apenas o `.env` não altera os utilizadores existentes.
+
 Na raiz do repositório, iniciar os serviços:
 
 ```bash
 docker compose config --quiet
-docker compose up -d --build
+docker compose up -d --build --wait
 docker compose ps
 ```
 
@@ -214,12 +220,13 @@ notification/
 ├── requirements.txt
 ├── Dockerfile
 ├── .dockerignore
-└── compose.yaml                # Template local; integração RabbitMQ pendente
+└── compose.yaml                # Template isolado; usar o Compose da raiz para integração
 ```
 
 ### Contrato da mensagem e processamento
 
-O contrato atual é **provisório**, a alinhar com o serviço Order:
+O Order publica o seguinte contrato, consumido pelo Notification e validado no
+fluxo integrado:
 
 ```json
 {
@@ -229,7 +236,10 @@ O contrato atual é **provisório**, a alinhar com o serviço Order:
 }
 ```
 
-`type` deve ser exatamente `OrderCreated`; `order_id` e `email` devem ser strings não vazias. O modelo atual não valida o formato do email nem rejeita strings compostas apenas por espaços. A origem do email deve ser acordada com a implementação de Order.
+`type` deve ser exatamente `OrderCreated`; `order_id` e `email` devem ser strings
+não vazias. O Order envia o UUID da compra como string e o email recebido no
+pedido de criação. O modelo do consumidor não valida o formato do email nem
+rejeita strings compostas apenas por espaços; o Order valida o email na entrada.
 
 1. O consumidor valida o JSON recebido com o modelo `OrderCreated`.
 2. O serviço simula o envio com `await asyncio.sleep(0.1)`.
@@ -237,7 +247,11 @@ O contrato atual é **provisório**, a alinhar com o serviço Order:
 4. Em falha de processamento, regista a exceção e `status=FAILED`, incrementa o contador e propaga o erro ao consumidor.
 5. O consumidor confirma o sucesso com `ack()`; mensagens inválidas ou falhas de processamento são rejeitadas com `reject(requeue=False)`.
 
-Não há repetição automática dessas mensagens rejeitadas. Sem configuração de encaminhamento para uma fila de mensagens rejeitadas (dead-letter), são descartadas. Esta política deve ser acordada com o grupo antes da integração. Não existe deduplicação de mensagens atualmente.
+Não há repetição automática dessas mensagens rejeitadas. Sem configuração de
+encaminhamento para uma fila de mensagens rejeitadas (dead-letter), são
+descartadas. Não existe deduplicação de mensagens atualmente. Retry e dead-letter
+são decisões adicionais a alinhar com o grupo; o teste de sucesso não valida esses
+cenários de falha com um broker real.
 
 ### Configuração e desenvolvimento local
 
@@ -322,6 +336,273 @@ notificações.
 O `notification/compose.yaml` gerado pelo `docker init` é apenas um template
 para execução isolada. A stack integrada da raiz executa o fluxo
 Gateway → Order → RabbitMQ → Notification.
+
+## Kubernetes — Catalog e Notification (Fase 3)
+
+### Âmbito e pré-requisitos
+
+Os manifestos atuais executam Catalog e Notification no namespace `ticketmei`.
+Esta é uma validação local inicial: Gateway, Order, RabbitMQ, Prometheus e
+Grafana ainda não estão incluídos nestes manifestos. O teste de Notification
+descrito abaixo usa temporariamente o RabbitMQ do Docker Compose.
+
+É necessário Docker Desktop com contentores Linux, Kubernetes ativado e
+`kubectl` disponível. A validação foi realizada com o provisionador **Kubeadm**,
+um nó e Kubernetes **v1.36.1**. Confirmar o contexto antes de aplicar recursos:
+
+```powershell
+kubectl config use-context docker-desktop
+kubectl get nodes
+kubectl get pods -n kube-system
+```
+
+O nó deve estar `Ready` e os componentes internos devem terminar o arranque.
+Os comandos desta secção destinam-se a **PowerShell, na raiz do repositório**.
+Não exigem ativar o ambiente virtual Python.
+
+### Organização e configuração
+
+```text
+k8s/
+├── namespace.yaml
+├── catalog/
+│   ├── deployment.yaml
+│   ├── service.yaml
+│   └── events-configmap.yaml
+└── notification/
+    ├── deployment.yaml
+    └── service.yaml
+```
+
+| Elemento | Catalog | Notification |
+|---|---|---|
+| Deployment / Service | `catalog` | `notification` |
+| Réplicas no manifesto | 2 | 1 |
+| Imagem de teste local | `ticketmei-catalog:k8s-local` | `ticketmei-notification:k8s-local` |
+| Service interno (`ClusterIP`) | `catalog:8001` | `notification:8003` |
+| Configuração adicional | ConfigMap `catalog-events` | Secret `rabbitmq-connection`, chave `RABBITMQ_URL` |
+| Porta local para testes por port-forward | 18001 | 18003 |
+
+Ambos usam `imagePullPolicy: IfNotPresent`, requests de CPU/memória de
+`100m`/`128Mi` e limits de `500m`/`256Mi` por pod. As imagens locais têm de estar
+disponíveis no nó; esta configuração foi testada com Kubeadm no Docker Desktop.
+As tags locais serão substituídas por imagens GHCR com Git SHA na integração CI/CD.
+
+As probes HTTP usam `/metrics`. A startup probe permite aproximadamente 60 s
+para Catalog e 120 s para Notification, enquanto o processo continuar em
+execução. Readiness e liveness só começam após a startup probe passar. Avisos
+iniciais de `connection refused` podem ocorrer antes de o Uvicorn estar pronto;
+se persistirem, consultar os logs e eventos. Estas probes verificam a resposta
+HTTP, não a ligação contínua do consumidor ao RabbitMQ.
+
+### Executar e validar Catalog
+
+```powershell
+docker build -t ticketmei-catalog:k8s-local ./catalog
+kubectl apply -f k8s/namespace.yaml
+kubectl apply --dry-run=server -f k8s/catalog/
+kubectl apply -f k8s/catalog/
+kubectl rollout status deployment/catalog -n ticketmei --timeout=120s
+kubectl get pods -n ticketmei -l app=catalog -o wide
+kubectl get services -n ticketmei
+```
+
+O ConfigMap versionado contém 100 eventos válidos e é montado como ficheiro
+de leitura em `/app/data/events.json`, através de `subPath`. Todas as réplicas
+usam o mesmo conjunto. O seeder preserva os dados válidos no arranque; dados
+inválidos que o obriguem a tentar escrever nesse ficheiro impedem o arranque.
+O ConfigMap não substitui o ficheiro `venue_types.json` incluído na imagem.
+
+Para aceder a partir do Windows, manter este comando num terminal dedicado:
+
+```powershell
+kubectl port-forward -n ticketmei service/catalog 18001:8001
+```
+
+Noutro terminal:
+
+```powershell
+curl.exe -f http://localhost:18001/events/1
+curl.exe -f http://localhost:18001/metrics
+```
+
+Para comparar os dados devolvidos diretamente pelas duas réplicas:
+
+```powershell
+$podsCatalog = (kubectl get pods -n ticketmei -l app=catalog -o json |
+    ConvertFrom-Json).items.metadata.name
+
+foreach ($podCatalog in $podsCatalog) {
+    Write-Host "`nPod: $podCatalog"
+    kubectl exec -n ticketmei $podCatalog -- python -c "import json, hashlib; from urllib.request import urlopen; events=json.load(urlopen('http://localhost:8001/events')); canonical=json.dumps(events, sort_keys=True, ensure_ascii=True).encode(); print('Eventos:', len(events)); print('SHA-256:', hashlib.sha256(canonical).hexdigest())"
+}
+
+kubectl get endpointslices -n ticketmei -l kubernetes.io/service-name=catalog -o wide
+```
+
+Esperam-se 100 eventos e o mesmo SHA-256 em ambos os pods. Os endpoints do
+Service devem incluir os IPs dos dois pods prontos. O port-forward encaminha
+para um pod selecionado; por si só, não valida ambas as réplicas.
+
+Uma alteração do ConfigMap montado por `subPath` não atualiza o ficheiro dos
+pods existentes. Após atualizar e validar `events-configmap.yaml`, aplicar o
+ConfigMap e recriar os pods para que o repository carregue os novos dados:
+
+```powershell
+kubectl apply -f k8s/catalog/events-configmap.yaml
+kubectl rollout restart deployment/catalog -n ticketmei
+kubectl rollout status deployment/catalog -n ticketmei --timeout=120s
+```
+
+### Notification: contrato da ligação RabbitMQ
+
+Construir a imagem e validar os manifestos:
+
+```powershell
+docker build -t ticketmei-notification:k8s-local ./notification
+kubectl apply --dry-run=server -f k8s/notification/
+```
+
+O dry-run não cria recursos nem comprova a existência do Secret ou do broker.
+Antes do arranque, deve existir no namespace `ticketmei` o Secret
+`rabbitmq-connection`, com a chave `RABBITMQ_URL`. O Deployment define a fila
+`order_created`, declarada como durável pelo consumidor.
+
+Na integração final, a URL deve apontar para o Service RabbitMQ do cluster,
+acordado como `rabbitmq:5672`, com as credenciais e o virtual host corretos.
+O Kubernetes não importa o `.env` do Compose. O provisionamento do broker e do
+Secret deve ser alinhado com a infraestrutura do grupo; não versionar credenciais.
+
+### Teste temporário: RabbitMQ do Compose → Notification Kubernetes
+
+Este teste usa Gateway, Order e RabbitMQ no Compose e apenas Notification no
+cluster. Não comprova o fluxo completo dentro de Kubernetes. No Docker Desktop,
+o pod acede ao broker publicado no Windows por `host.docker.internal:5672`.
+
+Com a stack Compose em execução, criar o Secret sem imprimir as credenciais:
+
+```powershell
+$configCompose = docker compose config --format json | ConvertFrom-Json
+$urlRabbit = $configCompose.services.notification.environment.RABBITMQ_URL.Replace(
+    "@rabbitmq:5672/",
+    "@host.docker.internal:5672/"
+)
+$secretNotification = @{
+    apiVersion = "v1"
+    kind = "Secret"
+    metadata = @{
+        name = "rabbitmq-connection"
+        namespace = "ticketmei"
+    }
+    type = "Opaque"
+    stringData = @{ RABBITMQ_URL = $urlRabbit }
+}
+$secretNotification | ConvertTo-Json -Depth 5 | kubectl apply -f -
+```
+
+Este comando cria ou atualiza o Secret de teste; não o usar para substituir uma
+ligação final já configurada pelo grupo. Se o Deployment já estiver em execução,
+uma alteração do Secret usado como variável de ambiente requer reiniciar os pods.
+
+Parar o consumidor Compose antes de iniciar o consumidor Kubernetes, evitando
+que a mensagem de teste seja consumida pela instância errada:
+
+```powershell
+docker compose stop notification
+kubectl apply -f k8s/notification/
+kubectl rollout status deployment/notification -n ticketmei --timeout=180s
+kubectl logs -n ticketmei deployment/notification --tail=30
+```
+
+Deve aparecer nos logs `Notification consumer started: queue=order_created`.
+Se for necessário atualizar a ligação de um pod já existente, usar
+`kubectl rollout restart deployment/notification -n ticketmei` e aguardar o rollout.
+
+Criar uma compra pelo Gateway do Compose e procurar o mesmo ID nos logs Kubernetes:
+
+```powershell
+$eventos = Invoke-RestMethod "http://localhost:8000/events"
+$corpo = @{
+    event_id = $eventos[0].id
+    quantity = 1
+    email = "cliente@example.com"
+} | ConvertTo-Json
+$compra = Invoke-RestMethod -Method Post -Uri "http://localhost:8000/orders" -ContentType "application/json" -Body $corpo
+$compra | Format-List
+kubectl logs -n ticketmei deployment/notification --since=5m |
+    Select-String -SimpleMatch $compra.order_id
+```
+
+O resultado esperado nos logs é `Notification sent: order_id=<ID> status=SENT`.
+A compra mantém o estado `PENDING`: o envio simulado não atualiza o estado no
+Order. O endpoint Order atual devolve HTTP 201; a alteração para HTTP 202
+exigida pelo enunciado continua pendente.
+
+Num terminal dedicado, abrir o endpoint HTTP da instância Kubernetes:
+
+```powershell
+kubectl port-forward -n ticketmei service/notification 18003:8003
+```
+
+Noutro terminal, verificar as métricas e a fila:
+
+```powershell
+$metricas = (Invoke-WebRequest -UseBasicParsing "http://localhost:18003/metrics").Content
+$metricas -split "`n" |
+    Select-String '^(notifications_processed_total|notification_processing_duration_seconds_(count|sum))'
+docker compose exec rabbitmq rabbitmqctl list_queues name messages_ready messages_unacknowledged consumers
+```
+
+Cada sucesso incrementa `notifications_processed_total{status="SENT"}` e o
+`_count` do histograma, acrescentando aproximadamente 0,1 s ao `_sum`. Sem outras
+compras em curso, esperam-se zero mensagens prontas, zero por confirmar e um
+consumidor. A linha `Timeout: 60.0 seconds ...` do `rabbitmqctl` indica o limite
+de espera do comando, não uma falha quando a listagem termina normalmente.
+
+Enquanto Notification estiver parado no Compose, o respetivo target do
+Prometheus do Compose fica indisponível. Consultar `/metrics` por port-forward
+não configura automaticamente a recolha pelo Prometheus no cluster.
+
+Para terminar o teste e voltar ao consumidor Compose:
+
+```powershell
+kubectl scale deployment/notification -n ticketmei --replicas=0
+kubectl wait --for=delete pod -n ticketmei -l app=notification --timeout=120s
+docker compose start notification
+```
+
+Terminar os port-forwards com `Ctrl+C` nos respetivos terminais. A redução para
+zero réplicas é temporária: o manifesto continua a definir uma, e uma nova
+aplicação do manifesto volta a iniciar o consumidor Kubernetes. Coordenar esta
+operação quando ArgoCD estiver ativo, pois a sincronização pode repor as réplicas.
+
+### Evidência e integração pendente
+
+Validação manual realizada em **2026-11-08**:
+
+- Catalog: duas réplicas `1/1 Running`, sem reinícios, com 100 eventos cada e
+  SHA-256 idêntico (`4aa6644775133f0b0d78dd78d90c361ecb3678f8129284533b3c993642dd2c54`).
+- Service Catalog: endpoints correspondentes aos dois IPs dos pods prontos;
+  consulta de `/events/1` e exposição de métricas funcionais.
+- Notification Kubernetes: compra `7263748c-b763-4640-858b-035f8cb7c2be`
+  processada com `status=SENT`, usando o broker do Compose e com o consumidor
+  Compose parado.
+- Métricas Notification: contador `SENT=1`, uma observação e duração total
+  de aproximadamente **0,10123 s**; fila com zero mensagens prontas, zero por
+  confirmar e um consumidor.
+
+Estes resultados documentam a execução observada; não são testes automatizados.
+Continuam pendentes a ligação ao RabbitMQ dentro do cluster, a recolha Prometheus
+dos pods e os dashboards no ambiente Kubernetes, as imagens GHCR com tags por
+Git SHA e o deployment automático via GitHub Actions/ArgoCD. Os comandos manuais
+desta secção destinam-se à validação inicial, não substituem a entrega automatizada.
+
+## Apoio de IA
+
+Foi utilizado OpenAI Codex como apoio ao desenvolvimento e à validação de
+Catalog e Notification, à preparação dos respetivos manifestos Kubernetes e à
+redação desta documentação. A utilização nas restantes componentes deve ser
+completada pelos respetivos autores.
 
 ## Trabalho realizado por
 
