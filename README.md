@@ -4,7 +4,7 @@ Projeto de Sistemas Distribuídos — TicketMEI, plataforma de venda de bilhetes
 
 ## Stack Docker Compose
 
-Na raiz do repositório, iniciar os serviços disponíveis, RabbitMQ e monitorização:
+Na raiz do repositório, iniciar os serviços:
 
 ```bash
 docker compose config --quiet
@@ -12,9 +12,10 @@ docker compose up -d --build
 docker compose ps
 ```
 
-O Gateway encaminha `GET /events` para o Catalog através da rede interna do Compose.
-O Notification consome a fila durável `order_created` no RabbitMQ.
-O Prometheus recolhe métricas do Gateway, Catalog, Notification e RabbitMQ a cada cinco segundos.
+O Gateway encaminha `GET /events` para o Catalog e pedidos de compra para o
+Order através da rede interna do Compose. Order publica na fila `order_created`,
+consumida pelo Notification. Prometheus recolhe métricas dos serviços e da fila
+RabbitMQ a cada cinco segundos.
 O Grafana provisiona automaticamente a datasource Prometheus e o dashboard.
 
 | Serviço | Endereço local |
@@ -24,9 +25,11 @@ O Grafana provisiona automaticamente a datasource Prometheus e o dashboard.
 | Métricas do Gateway | <http://localhost:8000/metrics> |
 | Catalog | <http://localhost:8001> |
 | Métricas do Catalog | <http://localhost:8001/metrics> |
+| Order | <http://localhost:8002> |
+| Métricas do Order | <http://localhost:8002/metrics> |
 | Notification | <http://localhost:8003/metrics> |
 | RabbitMQ Management | <http://localhost:15672> |
-| Métricas RabbitMQ | <http://localhost:15692/metrics> |
+| Métricas do RabbitMQ | <http://localhost:15692/metrics/detailed?family=queue_coarse_metrics&family=queue_consumer_count&family=queue_metrics&vhost=%2F> |
 | Prometheus | <http://localhost:9090> |
 | Grafana | <http://localhost:3000> |
 
@@ -170,7 +173,21 @@ cd ..
 
 O middleware mede pedidos bem-sucedidos e erros. O endpoint de detalhe usa a label `/events/{event_id}`, agrupando todos os IDs. O histograma expõe séries `_bucket`, `_sum` e `_count`, úteis para calcular latência e percentis no Prometheus. Os contadores reiniciam com o processo.
 
-Este Compose executa apenas o Catalog. Na integração do grupo, Gateway e Catalog deverão partilhar uma rede Docker e o Gateway deverá receber `CATALOG_URL=http://catalog:8001`. O Prometheus deverá recolher `http://catalog:8001/metrics` nessa rede. A configuração conjunta do Compose, Prometheus e Grafana é uma etapa separada.
+## Order — Fase 2
+
+### Métricas HTTP
+
+O serviço Order expõe as métricas HTTP seguintes em `/metrics`:
+
+| Métrica | Tipo | Labels |
+|---|---|---|
+| `order_requests_total` | Counter | `method`, `endpoint`, `http_status` |
+| `order_request_duration_seconds` | Histogram | `endpoint` |
+
+O middleware regista pedidos bem-sucedidos e erros. As rotas são agrupadas pelo
+template da rota, e pedidos sem rota correspondente usam a label `unmatched`.
+O dashboard **TicketMEI Metrics** apresenta o RPS, p95, p99 e a proporção de
+respostas HTTP 4xx/5xx do Order, além do Gateway e Catalog.
 
 ## Notification — Fase 2
 
@@ -295,16 +312,16 @@ docker build -t ticketmei-notification:local ./notification
 
 A construção não precisa de RabbitMQ nem das dependências instaladas no `.venv`. O arranque do contentor precisa de RabbitMQ acessível e das variáveis de ambiente.
 
-Para a integração no Compose global, configurar:
+Na stack integrada (`docker-compose.yml` da raiz), o plugin
+`rabbitmq_prometheus` é ativado por `rabbitmq/enabled_plugins`. O Prometheus
+consulta `/metrics/detailed` com as famílias de métricas da fila e o vhost `/`.
+O dashboard **TicketMEI Metrics** apresenta o total de mensagens, as mensagens
+prontas e as não confirmadas na fila `order_created`, além do processamento das
+notificações.
 
-- Build com contexto `./notification` e porta interna `8003`.
-- `RABBITMQ_URL` com o hostname do serviço RabbitMQ na rede Docker, credenciais e virtual host acordados.
-- `RABBITMQ_QUEUE` com o nome acordado e fila compatível com `durable=True`.
-- Disponibilidade do RabbitMQ antes do arranque do Notification.
-- Target Prometheus `notification:8003`, com caminho `/metrics`, se o serviço Compose se chamar `notification`.
-- Dashboards para notificações por estado e duração do processamento; métricas do tamanho da fila são recolhidas no RabbitMQ.
-
-O `notification/compose.yaml` gerado pelo `docker init` é apenas um template: ainda não fornece a configuração RabbitMQ necessária. Os testes locais com mocks não substituem a validação do consumo real, da execução do contentor e do fluxo Gateway → Order → RabbitMQ → Notification, que continua pendente de integração.
+O `notification/compose.yaml` gerado pelo `docker init` é apenas um template
+para execução isolada. A stack integrada da raiz executa o fluxo
+Gateway → Order → RabbitMQ → Notification.
 
 ## Trabalho realizado por
 
