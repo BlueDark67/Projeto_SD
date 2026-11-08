@@ -141,6 +141,9 @@ celerybeat.pid
 # RabbitMQ
 mnesia/
 rabbitmq/
+!/rabbitmq/
+/rabbitmq/*
+!/rabbitmq/enabled_plugins
 rabbitmq-data/
 
 # ActiveMQ

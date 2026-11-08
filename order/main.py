@@ -1,14 +1,19 @@
 
 import logging
+import time
 from uuid import UUID, uuid4
 
-from fastapi import FastAPI, HTTPException, status
+from fastapi import FastAPI, HTTPException, Request, status
 from fastapi.responses import Response
 from prometheus_client import generate_latest, CONTENT_TYPE_LATEST
 
 from messaging.publisher import publish_order_created
 from models.order import OrderCreate, OrderResponse, OrderStatus
-from monitoring.metrics import orders_initiated_total
+from monitoring.metrics import (
+    order_request_duration_seconds,
+    order_requests_total,
+    orders_initiated_total,
+)
 
 
 app = FastAPI(title="TicketMEI Order Service")
@@ -80,3 +85,26 @@ def metrics():
         content=generate_latest(),
         media_type=CONTENT_TYPE_LATEST
     )
+
+@app.middleware("http")
+async def collect_http_metrics(request: Request, call_next):
+    start_time = time.perf_counter()
+    http_status = 500
+
+    try:
+        response = await call_next(request)
+        http_status = response.status_code
+        return response
+    finally:
+        duration = time.perf_counter() - start_time
+        route = request.scope.get("route")
+        endpoint = route.path if route else "unmatched"
+
+        order_request_duration_seconds.labels(
+            endpoint=endpoint
+        ).observe(duration)
+        order_requests_total.labels(
+            method=request.method,
+            endpoint=endpoint,
+            http_status=str(http_status),
+        ).inc()
