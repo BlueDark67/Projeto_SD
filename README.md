@@ -47,7 +47,7 @@ parar os serviços sem apagar os dados persistentes, executar `docker compose do
 O workflow [ci.yml](./.github/workflows/ci.yml) é executado em `push`,
 `pull_request` e manualmente. Valida a configuração, constrói as imagens,
 inicia a stack e executa o teste k6 fornecido pelo professor em
-[load-test.js](./load-test.js). O teste aplica 500 utilizadores virtuais ao
+[k6/load-test.js](./k6/load-test.js). O teste aplica 500 utilizadores virtuais ao
 `GET /events` durante cinco minutos e meio e valida p95 inferior a 200 ms,
 menos de 1% de pedidos falhados e respostas HTTP 200.
 

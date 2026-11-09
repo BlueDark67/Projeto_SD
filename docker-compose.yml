@@ -140,7 +140,7 @@ services:
     profiles:
       - test
     volumes:
-      - ./load-test.js:/scripts/load-test.js:ro
+      - ./k6:/scripts:ro
     networks:
       - ticketmei-net
     depends_on:
