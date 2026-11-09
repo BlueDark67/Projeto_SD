@@ -398,12 +398,12 @@ O `notification/compose.yaml` gerado pelo `docker init` é apenas um template
 para execução isolada. A stack integrada da raiz executa o fluxo
 Gateway → Order → RabbitMQ → Notification.
 
-## Kubernetes — Catalog, RabbitMQ, Redis, Prometheus e Notification (Fase 3)
+## Kubernetes — Catalog, RabbitMQ, Redis, Prometheus, Grafana e Notification (Fase 3)
 
 ### Âmbito e pré-requisitos
 
-Os manifestos atuais executam Catalog, Notification, RabbitMQ, Redis e
-Prometheus no namespace `ticketmei`. Gateway, Order e Grafana ainda não estão
+Os manifestos atuais executam Catalog, Notification, RabbitMQ, Redis,
+Prometheus e Grafana no namespace `ticketmei`. Gateway e Order ainda não estão
 incluídos nos manifestos versionados. O teste de Notification descrito abaixo
 continua a poder usar temporariamente o RabbitMQ do Docker Compose.
 
@@ -440,11 +440,19 @@ k8s/
 ├── redis/
 │   ├── deployment.yaml
 │   └── service.yaml
-└── prometheus/
-    ├── configmap.yaml
+├── prometheus/
+│   ├── configmap.yaml
+│   ├── deployment.yaml
+│   ├── pvc.yaml
+│   ├── rbac.yaml
+│   └── service.yaml
+└── grafana/
+    ├── dashboards-configmap.yaml
+    ├── dashboards/
+    │   └── ticketmei-kubernetes.json
     ├── deployment.yaml
+    ├── provisioning-configmap.yaml
     ├── pvc.yaml
-    ├── rbac.yaml
     └── service.yaml
 ```
 
@@ -576,6 +584,42 @@ configuração:
 kubectl rollout restart deployment/prometheus -n ticketmei
 kubectl rollout status deployment/prometheus -n ticketmei --timeout=120s
 ```
+
+### Executar Grafana no cluster
+
+O Grafana usa a datasource Prometheus em `http://prometheus:9090` e provisiona
+os dashboards TicketMEI Metrics e TicketMEI Kubernetes na pasta `Monitoring`.
+O Dashboard Kubernetes é uma cópia versionada do que já existia provisionado no
+cluster. O PVC `grafana-data` persiste o estado da aplicação e o Service NodePort
+expõe a interface na porta `30300`.
+
+O manifesto de dashboards é gerado a partir dos dois ficheiros JSON. Ao alterar
+qualquer dashboard, regenerar `dashboards-configmap.yaml` antes de aplicar:
+
+```powershell
+$dashboardManifest = kubectl create configmap grafana-dashboards `
+    --from-file=ticketmei.json=.\grafana\provisioning\dashboards\ticketmei.json `
+    --from-file=ticketmei-kubernetes.json=.\k8s\grafana\dashboards\ticketmei-kubernetes.json `
+    --namespace=ticketmei --dry-run=client -o yaml
+[System.IO.File]::WriteAllText(
+    (Join-Path (Get-Location) "k8s\grafana\dashboards-configmap.yaml"),
+    ($dashboardManifest -join "`n") + "`n"
+)
+```
+
+Aplicar e verificar os recursos:
+
+```powershell
+kubectl apply --dry-run=server -f k8s/grafana/
+kubectl apply -f k8s/grafana/
+kubectl rollout status deployment/grafana -n ticketmei --timeout=180s
+kubectl get pods,services,pvc -n ticketmei -l app=grafana
+```
+
+Aceder a <http://localhost:30300>. Numa instalação nova, iniciar com
+`admin`/`admin` e alterar a password de imediato. Se o PVC já tiver dados,
+usar a password definida anteriormente; não guardar passwords no manifesto.
+O PVC existente preserva os utilizadores e restantes dados do Grafana.
 
 ### Executar e validar Catalog
 
