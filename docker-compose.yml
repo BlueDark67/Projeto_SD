@@ -117,9 +117,30 @@ services:
       - order
       - notification
       - rabbitmq
+      - cadvisor
     command:
       - --config.file=/etc/prometheus/prometheus.yml
       - --storage.tsdb.path=/prometheus
+
+  cadvisor:
+    image: gcr.io/cadvisor/cadvisor:v0.49.1
+    container_name: cadvisor
+    privileged: true
+    devices:
+      - /dev/kmsg
+    volumes:
+      - /:/rootfs:ro
+      - /var/run:/var/run:ro
+      - /sys:/sys:ro
+      - /var/lib/docker/:/var/lib/docker:ro
+      - /dev/disk/:/dev/disk:ro
+    command:
+      - --docker_only=true
+      - --housekeeping_interval=10s
+    ports:
+      - "8080:8080"
+    networks:
+      - ticketmei-net
 
   grafana:
     image: grafana/grafana:10.3.1
@@ -134,6 +155,22 @@ services:
       - ticketmei-net
     depends_on:
       - prometheus
+
+  k6:
+    image: grafana/k6:0.54.0
+    profiles:
+      - testing
+    working_dir: /ci-scripts
+    volumes:
+      - ./k6:/ci-scripts:ro
+    command: run load-test.js
+    networks:
+      - ticketmei-net
+    depends_on:
+      api-gateway:
+        condition: service_healthy
+      notification:
+        condition: service_healthy
 
 volumes:
   rabbitmq-data:

@@ -20,8 +20,8 @@ docker compose ps
 
 O Gateway encaminha `GET /events` para o Catalog e pedidos de compra para o
 Order através da rede interna do Compose. Order publica na fila `order_created`,
-consumida pelo Notification. Prometheus recolhe métricas dos serviços e da fila
-RabbitMQ a cada cinco segundos.
+consumida pelo Notification. Prometheus recolhe métricas dos serviços, do
+RabbitMQ e dos contentores (cAdvisor) a cada cinco segundos.
 O Grafana provisiona automaticamente a datasource Prometheus e o dashboard.
 
 | Serviço | Endereço local |
@@ -35,12 +35,62 @@ O Grafana provisiona automaticamente a datasource Prometheus e o dashboard.
 | Métricas do Order | <http://localhost:8002/metrics> |
 | Notification | <http://localhost:8003/metrics> |
 | RabbitMQ Management | <http://localhost:15672> |
-| Métricas do RabbitMQ | <http://localhost:15692/metrics/detailed?family=queue_coarse_metrics&family=queue_consumer_count&family=queue_metrics&vhost=%2F> |
+| Métricas do RabbitMQ (fila) | <http://localhost:15692/metrics/detailed?family=queue_coarse_metrics&family=queue_consumer_count&family=queue_metrics&vhost=%2F> |
+| cAdvisor | <http://localhost:8080> |
 | Prometheus | <http://localhost:9090> |
+| Prometheus — estado dos targets | <http://localhost:9090/targets> |
 | Grafana | <http://localhost:3000> |
 
-Abrir o dashboard **TicketMEI Metrics** na pasta **Monitoring** no Grafana. Para
-parar os serviços sem apagar os dados persistentes, executar `docker compose down`.
+Para parar os serviços sem apagar os dados persistentes, executar
+`docker compose down`.
+
+### Monitorização
+
+| Job Prometheus | Target | Origem das métricas |
+|---|---|---|
+| `api-gateway`, `catalog`, `order`, `notification` | `<serviço>:<porta>/metrics` | Métricas dos microsserviços |
+| `rabbitmq` | `rabbitmq:15692/metrics/detailed` | Métricas detalhadas da fila `order_created` |
+| `cadvisor` | `cadvisor:8080/metrics` | CPU, memória, rede e disco de cada contentor |
+| `prometheus` | `prometheus:9090/metrics` | Métricas do próprio Prometheus |
+
+Na pasta **Monitoring** do Grafana é provisionado o dashboard
+**TicketMEI Metrics**
+([ticketmei.json](./grafana/provisioning/dashboards/ticketmei.json)). Mostra o
+RPS, a latência p95/p99 e a taxa de erros HTTP 4xx/5xx do Gateway, do Catalog e
+do Order. Mostra também as compras iniciadas por estado, as notificações
+processadas por estado, a duração do processamento das notificações e as
+mensagens na fila `order_created` (total, prontas e não confirmadas).
+
+### CI e testes k6
+
+O workflow [ci.yml](./.github/workflows/ci.yml) é executado em `push`,
+`pull_request` e manualmente. Valida a configuração, constrói as imagens,
+inicia a stack e executa os testes k6 em [k6/load-test.js](./k6/load-test.js).
+
+O serviço `k6` segue o Compose fornecido pela docente. Usa o profile `testing`,
+monta a pasta `k6/` em `/ci-scripts`, que é também a pasta de trabalho, e corre
+por omissão `run load-test.js`. Com a stack já iniciada e as credenciais do
+RabbitMQ definidas no `.env`:
+
+```bash
+docker compose --profile testing run --rm k6
+```
+
+O ficheiro tem dois cenários k6, executados em sequência, para que a carga de
+um não afete as medições do outro.
+
+| Cenário | Endpoint (via Gateway) | Início | Carga | Validações (thresholds) |
+|---|---|---|---|---|
+| `events` | `GET /events` | 0 s | Até 500 VUs durante 5 min 30 s | p95 < 10 s, mais de 99% de respostas 200 |
+| `orders` | `POST /orders` | 6 min | Até 50 VUs durante 1 min 45 s | p95 < 2 s nas compras válidas, mais de 99% de checks válidos e inválidos |
+
+O cenário `orders` envia compras válidas: evento aleatório de 1 a 20, 1 a 4 bilhetes e um email único em `@ticketmei.pt`.
+Em cada compra válida verifica:
+
+- a resposta **202**;
+- o estado `PENDING`;
+- a presença de `order_id`;
+- a correspondência entre `event_id` e `quantity` e os valores enviados.
 
 ## Catalog — Fase 1
 
@@ -180,6 +230,17 @@ cd ..
 O middleware mede pedidos bem-sucedidos e erros. O endpoint de detalhe usa a label `/events/{event_id}`, agrupando todos os IDs. O histograma expõe séries `_bucket`, `_sum` e `_count`, úteis para calcular latência e percentis no Prometheus. Os contadores reiniciam com o processo.
 
 ## Order — Fase 2
+
+### Endpoints e configuração
+
+| Método | Endpoint | Resposta |
+|---|---|---|
+| POST | `/orders` | **202 Accepted** com a compra no estado `PENDING`; 422 se o pedido for inválido; 503 se não for possível publicar no RabbitMQ |
+| GET | `/orders/{order_id}` | 200 com a compra, ou 404 se não existir |
+| GET | `/metrics` | Métricas em formato Prometheus |
+
+Após registar a compra, o Order publica `OrderCreated` na fila definida por
+`RABBITMQ_QUEUE`, por omissão `order_created`.
 
 ### Métricas HTTP
 
@@ -337,14 +398,14 @@ O `notification/compose.yaml` gerado pelo `docker init` é apenas um template
 para execução isolada. A stack integrada da raiz executa o fluxo
 Gateway → Order → RabbitMQ → Notification.
 
-## Kubernetes — Catalog e Notification (Fase 3)
+## Kubernetes — Catalog, RabbitMQ, Redis, Prometheus, Grafana e Notification (Fase 3)
 
 ### Âmbito e pré-requisitos
 
-Os manifestos atuais executam Catalog e Notification no namespace `ticketmei`.
-Esta é uma validação local inicial: Gateway, Order, RabbitMQ, Prometheus e
-Grafana ainda não estão incluídos nestes manifestos. O teste de Notification
-descrito abaixo usa temporariamente o RabbitMQ do Docker Compose.
+Os manifestos atuais executam Catalog, Notification, RabbitMQ, Redis,
+Prometheus e Grafana no namespace `ticketmei`. Gateway e Order ainda não estão
+incluídos nos manifestos versionados. O teste de Notification descrito abaixo
+continua a poder usar temporariamente o RabbitMQ do Docker Compose.
 
 É necessário Docker Desktop com contentores Linux, Kubernetes ativado e
 `kubectl` disponível. A validação foi realizada com o provisionador **Kubeadm**,
@@ -369,8 +430,29 @@ k8s/
 │   ├── deployment.yaml
 │   ├── service.yaml
 │   └── events-configmap.yaml
-└── notification/
+├── notification/
+│   ├── deployment.yaml
+│   └── service.yaml
+├── rabbitmq/
+│   ├── configmap.yaml
+│   ├── service.yaml
+│   └── statefulset.yaml
+├── redis/
+│   ├── deployment.yaml
+│   └── service.yaml
+├── prometheus/
+│   ├── configmap.yaml
+│   ├── deployment.yaml
+│   ├── pvc.yaml
+│   ├── rbac.yaml
+│   └── service.yaml
+└── grafana/
+    ├── dashboards-configmap.yaml
+    ├── dashboards/
+    │   └── ticketmei-kubernetes.json
     ├── deployment.yaml
+    ├── provisioning-configmap.yaml
+    ├── pvc.yaml
     └── service.yaml
 ```
 
@@ -394,6 +476,150 @@ execução. Readiness e liveness só começam após a startup probe passar. Avis
 iniciais de `connection refused` podem ocorrer antes de o Uvicorn estar pronto;
 se persistirem, consultar os logs e eventos. Estas probes verificam a resposta
 HTTP, não a ligação contínua do consumidor ao RabbitMQ.
+
+### Executar RabbitMQ no cluster
+
+O RabbitMQ usa um StatefulSet de uma réplica, armazenamento persistente de 1 GiB
+e os plugins `rabbitmq_management` e `rabbitmq_prometheus`. O Service interno
+`rabbitmq` disponibiliza AMQP na porta 5672, Management na 15672 e métricas na
+15692. As credenciais são lidas do Secret `rabbitmq-credentials`; não guardar
+credenciais em manifestos versionados.
+
+Carregar as credenciais do `.env` local para o ambiente desta sessão PowerShell
+e criar ou atualizar o Secret sem imprimir nem adicionar os valores ao Git:
+
+```powershell
+Get-Content .env | ForEach-Object {
+    if ($_ -match '^\s*(RABBITMQ_USER|RABBITMQ_PASSWORD)\s*=\s*(.*)\s*$') {
+        $name = $Matches[1]
+        $value = $Matches[2].Trim().Trim('"').Trim("'")
+        Set-Item "Env:$name" $value
+    }
+}
+if (-not $env:RABBITMQ_USER -or -not $env:RABBITMQ_PASSWORD) {
+    throw "RABBITMQ_USER e RABBITMQ_PASSWORD têm de estar definidos no .env."
+}
+
+$rabbitSecret = @{
+    apiVersion = "v1"
+    kind = "Secret"
+    metadata = @{
+        name = "rabbitmq-credentials"
+        namespace = "ticketmei"
+    }
+    type = "Opaque"
+    stringData = @{
+        username = $env:RABBITMQ_USER
+        password = $env:RABBITMQ_PASSWORD
+    }
+} | ConvertTo-Json -Depth 5
+$rabbitSecret | kubectl apply -f -
+Remove-Variable rabbitSecret
+Remove-Item Env:RABBITMQ_USER, Env:RABBITMQ_PASSWORD
+```
+
+Aplicar e aguardar os recursos RabbitMQ:
+
+```powershell
+kubectl apply --dry-run=server -f k8s/rabbitmq/
+kubectl apply -f k8s/rabbitmq/
+kubectl rollout status statefulset/rabbitmq -n ticketmei --timeout=180s
+kubectl get pods,services,pvc -n ticketmei
+```
+
+O manifesto retém o PVC quando o StatefulSet é reduzido ou removido. Para
+aceder ao painel de gestão localmente, usar `kubectl port-forward -n ticketmei
+service/rabbitmq 15672:15672`; para consultar métricas, encaminhar a porta
+15692. A fila `order_created` é criada pelo Order e pelo Notification quando
+estes serviços se ligam; o RabbitMQ não cria a fila por si só.
+
+### Executar Redis no cluster
+
+O Redis é executado como uma réplica num Deployment, com Service `ClusterIP`
+acessível apenas dentro do cluster em `redis:6379`. O pod inclui Redis Exporter
+na porta 9121; as annotations do pod permitem ao Prometheus existente descobri-lo
+e recolher `/metrics`. O Redis não tem autenticação nem está exposto fora do
+cluster; deve ser usado apenas por serviços internos.
+
+Esta configuração desativa RDB e AOF. É adequada para o estado temporário do
+rate limiter, que não precisa de sobreviver a reinícios; não a usar para dados
+que exijam persistência.
+
+```powershell
+kubectl apply --dry-run=server -f k8s/redis/
+kubectl apply -f k8s/redis/
+kubectl rollout status deployment/redis -n ticketmei --timeout=120s
+kubectl get pods,services -n ticketmei -l app=redis
+```
+
+O Gateway deverá ligar-se ao Redis pelo endereço `redis://redis:6379` quando o
+rate limiter for integrado.
+
+### Executar Prometheus no cluster
+
+O Prometheus recolhe métricas dos pods anotados no namespace `ticketmei`, as
+métricas detalhadas da fila RabbitMQ, cAdvisor via API do Kubernetes e as
+próprias métricas. A descoberta de pods usa o ServiceAccount `prometheus` e
+RBAC com leitura de pods, services, endpoints e nodes. Os dados TSDB ficam no
+PVC `prometheus-data` (2 GiB), com retenção de sete dias. O Service publica a
+interface na porta `30090` (NodePort); também pode ser acedida por port-forward.
+
+Os Deployments de Catalog, Notification e RabbitMQ incluem annotations de
+scrape. Adicionar as mesmas annotations aos Deployments de Gateway e Order
+quando forem criados. Para aplicar e aguardar o Prometheus:
+
+```powershell
+kubectl apply --dry-run=server -f k8s/prometheus/
+kubectl apply -f k8s/prometheus/
+kubectl rollout status deployment/prometheus -n ticketmei --timeout=120s
+kubectl get pods,services,pvc -n ticketmei
+kubectl port-forward -n ticketmei service/prometheus 19090:9090
+```
+
+Abrir <http://localhost:19090/targets> para verificar os targets. Depois de
+alterar `prometheus.yml`, reiniciar o Deployment para carregar a nova
+configuração:
+
+```powershell
+kubectl rollout restart deployment/prometheus -n ticketmei
+kubectl rollout status deployment/prometheus -n ticketmei --timeout=120s
+```
+
+### Executar Grafana no cluster
+
+O Grafana usa a datasource Prometheus em `http://prometheus:9090` e provisiona
+os dashboards TicketMEI Metrics e TicketMEI Kubernetes na pasta `Monitoring`.
+O Dashboard Kubernetes é uma cópia versionada do que já existia provisionado no
+cluster. O PVC `grafana-data` persiste o estado da aplicação e o Service NodePort
+expõe a interface na porta `30300`.
+
+O manifesto de dashboards é gerado a partir dos dois ficheiros JSON. Ao alterar
+qualquer dashboard, regenerar `dashboards-configmap.yaml` antes de aplicar:
+
+```powershell
+$dashboardManifest = kubectl create configmap grafana-dashboards `
+    --from-file=ticketmei.json=.\grafana\provisioning\dashboards\ticketmei.json `
+    --from-file=ticketmei-kubernetes.json=.\k8s\grafana\dashboards\ticketmei-kubernetes.json `
+    --namespace=ticketmei --dry-run=client -o yaml
+[System.IO.File]::WriteAllText(
+    (Join-Path (Get-Location) "k8s\grafana\dashboards-configmap.yaml"),
+    ($dashboardManifest -join "`n") + "`n"
+)
+```
+
+Aplicar e verificar os recursos:
+
+```powershell
+kubectl apply --dry-run=server -f k8s/grafana/
+kubectl apply -f k8s/grafana/
+kubectl rollout status deployment/grafana -n ticketmei --timeout=180s
+kubectl get pods,services,pvc -n ticketmei -l app=grafana
+```
+
+Aceder a <http://localhost:30300>. Numa instalação nova, iniciar com
+`admin`/`admin` e alterar a password de imediato. Se o PVC já tiver dados,
+usar a password definida anteriormente; não guardar passwords no manifesto.
+O PVC existente preserva os utilizadores e restantes dados do Grafana.
 
 ### Executar e validar Catalog
 
@@ -535,8 +761,7 @@ kubectl logs -n ticketmei deployment/notification --since=5m |
 
 O resultado esperado nos logs é `Notification sent: order_id=<ID> status=SENT`.
 A compra mantém o estado `PENDING`: o envio simulado não atualiza o estado no
-Order. O endpoint Order atual devolve HTTP 201; a alteração para HTTP 202
-exigida pelo enunciado continua pendente.
+Order. O endpoint Order responde HTTP 202 após publicar a mensagem.
 
 Num terminal dedicado, abrir o endpoint HTTP da instância Kubernetes:
 
