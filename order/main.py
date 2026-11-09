@@ -1,11 +1,13 @@
-
 import logging
+import os
 import time
 from uuid import UUID, uuid4
 
 from fastapi import FastAPI, HTTPException, Request, status
 from fastapi.responses import Response
 from prometheus_client import generate_latest, CONTENT_TYPE_LATEST
+from datetime import datetime, timezone
+from decimal import Decimal
 
 from messaging.publisher import publish_order_created
 from models.order import OrderCreate, OrderResponse, OrderStatus
@@ -19,6 +21,8 @@ from monitoring.metrics import (
 app = FastAPI(title="TicketMEI Order Service")
 
 logger = logging.getLogger(__name__)
+MAX_TICKETS_PER_ORDER = int(os.getenv("MAX_TICKETS_PER_ORDER", "10"))
+TICKET_PRICE_EUR = Decimal(os.getenv("TICKET_PRICE_EUR", "10.00"))
 
 # Armazenamento temporario em memoria
 orders: dict[UUID, OrderResponse] = {}
@@ -35,21 +39,39 @@ def home():
     status_code=status.HTTP_202_ACCEPTED
 )
 async def create_order(order: OrderCreate):
+
+    if order.quantity > MAX_TICKETS_PER_ORDER:
+        raise HTTPException(
+            status_code=422,
+            detail=f"Maximum {MAX_TICKETS_PER_ORDER} tickets per order"
+        )
+
     order_id = uuid4()
 
     new_order = OrderResponse(
-        order_id=order_id,
-        event_id=order.event_id,
-        quantity=order.quantity,
-        email=order.email,
-        status=OrderStatus.PENDING
-    )
+    order_id=order_id,
+    customer_id=order.customer_id or uuid4(),
+    event_id=order.event_id,
+    quantity=order.quantity,
+    email=order.email,
+    created_at=datetime.now(timezone.utc),
+    total_amount=TICKET_PRICE_EUR * order.quantity,
+    status=OrderStatus.PENDING
+)
 
     # Publicar o evento no RabbitMQ
     try:
         await publish_order_created(new_order)
+
     except Exception:
         logger.exception("Failed to publish OrderCreated")
+
+        new_order.status = OrderStatus.FAILED
+        orders[order_id] = new_order
+
+        orders_initiated_total.labels(
+            status=new_order.status.value
+        ).inc()
 
         raise HTTPException(
             status_code=503,

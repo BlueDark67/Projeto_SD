@@ -10,7 +10,7 @@ RABBITMQ_URL = os.getenv(
     "amqp://guest:guest@rabbitmq:5672/"
 )
 
-ORDER_QUEUE = os.getenv(
+RABBITMQ_QUEUE = os.getenv(
     "RABBITMQ_QUEUE",
     "order_created"
 )
@@ -27,7 +27,7 @@ async def publish_order_created(order):
         )
 
         queue = await channel.declare_queue(
-            ORDER_QUEUE,
+            RABBITMQ_QUEUE,
             durable=True
         )
 
