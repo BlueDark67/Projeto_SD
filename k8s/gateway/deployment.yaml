@@ -23,8 +23,18 @@ spec:
           env:
             - name: CATALOG_URL
               value: "http://catalog:8001"
+
             - name: ORDER_URL
               value: "http://order:8002"
+
+            - name: REDIS_URL
+              value: "redis://redis:6379/0"
+
+            - name: RATE_LIMIT_REQUESTS
+              value: "5"
+
+            - name: RATE_LIMIT_WINDOW_SECONDS
+              value: "60"
           resources:
             requests:
               cpu: 100m
