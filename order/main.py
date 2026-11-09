@@ -1,5 +1,5 @@
-
 import logging
+import os
 import time
 from uuid import UUID, uuid4
 
@@ -19,6 +19,7 @@ from monitoring.metrics import (
 app = FastAPI(title="TicketMEI Order Service")
 
 logger = logging.getLogger(__name__)
+MAX_TICKETS_PER_ORDER = int(os.getenv("MAX_TICKETS_PER_ORDER", "10"))
 
 # Armazenamento temporario em memoria
 orders: dict[UUID, OrderResponse] = {}
@@ -35,6 +36,13 @@ def home():
     status_code=status.HTTP_202_ACCEPTED
 )
 async def create_order(order: OrderCreate):
+
+    if order.quantity > MAX_TICKETS_PER_ORDER:
+        raise HTTPException(
+            status_code=422,
+            detail=f"Maximum {MAX_TICKETS_PER_ORDER} tickets per order"
+        )
+
     order_id = uuid4()
 
     new_order = OrderResponse(
