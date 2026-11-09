@@ -20,8 +20,8 @@ docker compose ps
 
 O Gateway encaminha `GET /events` para o Catalog e pedidos de compra para o
 Order através da rede interna do Compose. Order publica na fila `order_created`,
-consumida pelo Notification. Prometheus recolhe métricas dos serviços e da fila
-RabbitMQ a cada cinco segundos.
+consumida pelo Notification. Prometheus recolhe métricas dos serviços, do
+RabbitMQ e dos contentores (cAdvisor) a cada cinco segundos.
 O Grafana provisiona automaticamente a datasource Prometheus e o dashboard.
 
 | Serviço | Endereço local |
@@ -35,30 +35,62 @@ O Grafana provisiona automaticamente a datasource Prometheus e o dashboard.
 | Métricas do Order | <http://localhost:8002/metrics> |
 | Notification | <http://localhost:8003/metrics> |
 | RabbitMQ Management | <http://localhost:15672> |
-| Métricas do RabbitMQ | <http://localhost:15692/metrics/detailed?family=queue_coarse_metrics&family=queue_consumer_count&family=queue_metrics&vhost=%2F> |
+| Métricas do RabbitMQ (fila) | <http://localhost:15692/metrics/detailed?family=queue_coarse_metrics&family=queue_consumer_count&family=queue_metrics&vhost=%2F> |
+| cAdvisor | <http://localhost:8080> |
 | Prometheus | <http://localhost:9090> |
+| Prometheus — estado dos targets | <http://localhost:9090/targets> |
 | Grafana | <http://localhost:3000> |
 
-Abrir o dashboard **TicketMEI Metrics** na pasta **Monitoring** no Grafana. Para
-parar os serviços sem apagar os dados persistentes, executar `docker compose down`.
+Para parar os serviços sem apagar os dados persistentes, executar
+`docker compose down`.
+
+### Monitorização
+
+| Job Prometheus | Target | Origem das métricas |
+|---|---|---|
+| `api-gateway`, `catalog`, `order`, `notification` | `<serviço>:<porta>/metrics` | Métricas dos microsserviços |
+| `rabbitmq` | `rabbitmq:15692/metrics/detailed` | Métricas detalhadas da fila `order_created` |
+| `cadvisor` | `cadvisor:8080/metrics` | CPU, memória, rede e disco de cada contentor |
+| `prometheus` | `prometheus:9090/metrics` | Métricas do próprio Prometheus |
+
+Na pasta **Monitoring** do Grafana é provisionado o dashboard
+**TicketMEI Metrics**
+([ticketmei.json](./grafana/provisioning/dashboards/ticketmei.json)). Mostra o
+RPS, a latência p95/p99 e a taxa de erros HTTP 4xx/5xx do Gateway, do Catalog e
+do Order. Mostra também as compras iniciadas por estado, as notificações
+processadas por estado, a duração do processamento das notificações e as
+mensagens na fila `order_created` (total, prontas e não confirmadas).
 
 ### CI e testes k6
 
 O workflow [ci.yml](./.github/workflows/ci.yml) é executado em `push`,
 `pull_request` e manualmente. Valida a configuração, constrói as imagens,
-inicia a stack e executa o teste k6 fornecido pelo professor em
-[k6/load-test.js](./k6/load-test.js). O teste aplica 500 utilizadores virtuais ao
-`GET /events` durante cinco minutos e meio e valida p95 inferior a 200 ms,
-menos de 1% de pedidos falhados e respostas HTTP 200.
+inicia a stack e executa os testes k6 em [k6/load-test.js](./k6/load-test.js).
 
-Com a stack já iniciada e as credenciais do RabbitMQ definidas no `.env`, o
-mesmo teste pode ser executado localmente:
+O serviço `k6` segue o Compose fornecido pela docente. Usa o profile `testing`,
+monta a pasta `k6/` em `/ci-scripts`, que é também a pasta de trabalho, e corre
+por omissão `run load-test.js`. Com a stack já iniciada e as credenciais do
+RabbitMQ definidas no `.env`:
 
 ```bash
 docker compose --profile testing run --rm k6
 ```
 
-O teste gera carga no endpoint de eventos; não cria orders.
+O ficheiro tem dois cenários k6, executados em sequência, para que a carga de
+um não afete as medições do outro.
+
+| Cenário | Endpoint (via Gateway) | Início | Carga | Validações (thresholds) |
+|---|---|---|---|---|
+| `events` | `GET /events` | 0 s | Até 500 VUs durante 5 min 30 s | p95 < 10 s, mais de 99% de respostas 200 |
+| `orders` | `POST /orders` | 6 min | Até 50 VUs durante 1 min 45 s | p95 < 2 s nas compras válidas, mais de 99% de checks válidos e inválidos |
+
+O cenário `orders` envia compras válidas: evento aleatório de 1 a 20, 1 a 4 bilhetes e um email único em `@ticketmei.pt`.
+Em cada compra válida verifica:
+
+- a resposta **202**;
+- o estado `PENDING`;
+- a presença de `order_id`;
+- a correspondência entre `event_id` e `quantity` e os valores enviados.
 
 ## Catalog — Fase 1
 
@@ -198,6 +230,17 @@ cd ..
 O middleware mede pedidos bem-sucedidos e erros. O endpoint de detalhe usa a label `/events/{event_id}`, agrupando todos os IDs. O histograma expõe séries `_bucket`, `_sum` e `_count`, úteis para calcular latência e percentis no Prometheus. Os contadores reiniciam com o processo.
 
 ## Order — Fase 2
+
+### Endpoints e configuração
+
+| Método | Endpoint | Resposta |
+|---|---|---|
+| POST | `/orders` | **202 Accepted** com a compra no estado `PENDING`; 422 se o pedido for inválido; 503 se não for possível publicar no RabbitMQ |
+| GET | `/orders/{order_id}` | 200 com a compra, ou 404 se não existir |
+| GET | `/metrics` | Métricas em formato Prometheus |
+
+Após registar a compra, o Order publica `OrderCreated` na fila definida por
+`RABBITMQ_QUEUE`, por omissão `order_created`.
 
 ### Métricas HTTP
 
