@@ -144,6 +144,8 @@ rabbitmq/
 !/rabbitmq/
 /rabbitmq/*
 !/rabbitmq/enabled_plugins
+!/k8s/rabbitmq/
+!/k8s/rabbitmq/**
 rabbitmq-data/
 
 # ActiveMQ

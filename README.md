@@ -398,14 +398,14 @@ O `notification/compose.yaml` gerado pelo `docker init` é apenas um template
 para execução isolada. A stack integrada da raiz executa o fluxo
 Gateway → Order → RabbitMQ → Notification.
 
-## Kubernetes — Catalog e Notification (Fase 3)
+## Kubernetes — Catalog, RabbitMQ e Notification (Fase 3)
 
 ### Âmbito e pré-requisitos
 
-Os manifestos atuais executam Catalog e Notification no namespace `ticketmei`.
-Esta é uma validação local inicial: Gateway, Order, RabbitMQ, Prometheus e
-Grafana ainda não estão incluídos nestes manifestos. O teste de Notification
-descrito abaixo usa temporariamente o RabbitMQ do Docker Compose.
+Os manifestos atuais executam Catalog, Notification e RabbitMQ no namespace
+`ticketmei`. Gateway, Order, Redis, Prometheus e Grafana ainda não estão
+incluídos nos manifestos versionados. O teste de Notification descrito abaixo
+continua a poder usar temporariamente o RabbitMQ do Docker Compose.
 
 É necessário Docker Desktop com contentores Linux, Kubernetes ativado e
 `kubectl` disponível. A validação foi realizada com o provisionador **Kubeadm**,
@@ -430,9 +430,13 @@ k8s/
 │   ├── deployment.yaml
 │   ├── service.yaml
 │   └── events-configmap.yaml
-└── notification/
-    ├── deployment.yaml
-    └── service.yaml
+├── notification/
+│   ├── deployment.yaml
+│   └── service.yaml
+└── rabbitmq/
+    ├── configmap.yaml
+    ├── service.yaml
+    └── statefulset.yaml
 ```
 
 | Elemento | Catalog | Notification |
@@ -455,6 +459,62 @@ execução. Readiness e liveness só começam após a startup probe passar. Avis
 iniciais de `connection refused` podem ocorrer antes de o Uvicorn estar pronto;
 se persistirem, consultar os logs e eventos. Estas probes verificam a resposta
 HTTP, não a ligação contínua do consumidor ao RabbitMQ.
+
+### Executar RabbitMQ no cluster
+
+O RabbitMQ usa um StatefulSet de uma réplica, armazenamento persistente de 1 GiB
+e os plugins `rabbitmq_management` e `rabbitmq_prometheus`. O Service interno
+`rabbitmq` disponibiliza AMQP na porta 5672, Management na 15672 e métricas na
+15692. As credenciais são lidas do Secret `rabbitmq-credentials`; não guardar
+credenciais em manifestos versionados.
+
+Carregar as credenciais do `.env` local para o ambiente desta sessão PowerShell
+e criar ou atualizar o Secret sem imprimir nem adicionar os valores ao Git:
+
+```powershell
+Get-Content .env | ForEach-Object {
+    if ($_ -match '^\s*(RABBITMQ_USER|RABBITMQ_PASSWORD)\s*=\s*(.*)\s*$') {
+        $name = $Matches[1]
+        $value = $Matches[2].Trim().Trim('"').Trim("'")
+        Set-Item "Env:$name" $value
+    }
+}
+if (-not $env:RABBITMQ_USER -or -not $env:RABBITMQ_PASSWORD) {
+    throw "RABBITMQ_USER e RABBITMQ_PASSWORD têm de estar definidos no .env."
+}
+
+$rabbitSecret = @{
+    apiVersion = "v1"
+    kind = "Secret"
+    metadata = @{
+        name = "rabbitmq-credentials"
+        namespace = "ticketmei"
+    }
+    type = "Opaque"
+    stringData = @{
+        username = $env:RABBITMQ_USER
+        password = $env:RABBITMQ_PASSWORD
+    }
+} | ConvertTo-Json -Depth 5
+$rabbitSecret | kubectl apply -f -
+Remove-Variable rabbitSecret
+Remove-Item Env:RABBITMQ_USER, Env:RABBITMQ_PASSWORD
+```
+
+Aplicar e aguardar os recursos RabbitMQ:
+
+```powershell
+kubectl apply --dry-run=server -f k8s/rabbitmq/
+kubectl apply -f k8s/rabbitmq/
+kubectl rollout status statefulset/rabbitmq -n ticketmei --timeout=180s
+kubectl get pods,services,pvc -n ticketmei
+```
+
+O manifesto retém o PVC quando o StatefulSet é reduzido ou removido. Para
+aceder ao painel de gestão localmente, usar `kubectl port-forward -n ticketmei
+service/rabbitmq 15672:15672`; para consultar métricas, encaminhar a porta
+15692. A fila `order_created` é criada pelo Order e pelo Notification quando
+estes serviços se ligam; o RabbitMQ não cria a fila por si só.
 
 ### Executar e validar Catalog
 
