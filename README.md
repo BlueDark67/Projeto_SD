@@ -42,6 +42,24 @@ O Grafana provisiona automaticamente a datasource Prometheus e o dashboard.
 Abrir o dashboard **TicketMEI Metrics** na pasta **Monitoring** no Grafana. Para
 parar os serviços sem apagar os dados persistentes, executar `docker compose down`.
 
+### CI e testes k6
+
+O workflow [ci.yml](./.github/workflows/ci.yml) é executado em `push`,
+`pull_request` e manualmente. Valida a configuração, constrói as imagens,
+inicia a stack e executa o teste k6 fornecido pelo professor em
+[load-test.js](./load-test.js). O teste aplica 500 utilizadores virtuais ao
+`GET /events` durante cinco minutos e meio e valida p95 inferior a 200 ms,
+menos de 1% de pedidos falhados e respostas HTTP 200.
+
+Com a stack já iniciada e as credenciais do RabbitMQ definidas no `.env`, o
+mesmo teste pode ser executado localmente:
+
+```bash
+docker compose --profile test run --rm k6 run /scripts/load-test.js
+```
+
+O teste gera carga no endpoint de eventos; não cria orders.
+
 ## Catalog — Fase 1
 
 O Catalog disponibiliza os metadados estáticos dos eventos e as métricas do serviço. É uma aplicação FastAPI independente do API Gateway, com execução na porta **8001**.
@@ -535,8 +553,7 @@ kubectl logs -n ticketmei deployment/notification --since=5m |
 
 O resultado esperado nos logs é `Notification sent: order_id=<ID> status=SENT`.
 A compra mantém o estado `PENDING`: o envio simulado não atualiza o estado no
-Order. O endpoint Order atual devolve HTTP 201; a alteração para HTTP 202
-exigida pelo enunciado continua pendente.
+Order. O endpoint Order responde HTTP 202 após publicar a mensagem.
 
 Num terminal dedicado, abrir o endpoint HTTP da instância Kubernetes:
 

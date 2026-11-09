@@ -135,6 +135,20 @@ services:
     depends_on:
       - prometheus
 
+  k6:
+    image: grafana/k6:0.54.0
+    profiles:
+      - test
+    volumes:
+      - ./load-test.js:/scripts/load-test.js:ro
+    networks:
+      - ticketmei-net
+    depends_on:
+      api-gateway:
+        condition: service_healthy
+      notification:
+        condition: service_healthy
+
 volumes:
   rabbitmq-data:
   prometheus-data:
