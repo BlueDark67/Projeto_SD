@@ -398,12 +398,12 @@ O `notification/compose.yaml` gerado pelo `docker init` é apenas um template
 para execução isolada. A stack integrada da raiz executa o fluxo
 Gateway → Order → RabbitMQ → Notification.
 
-## Kubernetes — Catalog, RabbitMQ, Redis e Notification (Fase 3)
+## Kubernetes — Catalog, RabbitMQ, Redis, Prometheus e Notification (Fase 3)
 
 ### Âmbito e pré-requisitos
 
-Os manifestos atuais executam Catalog, Notification, RabbitMQ e Redis no
-namespace `ticketmei`. Gateway, Order, Prometheus e Grafana ainda não estão
+Os manifestos atuais executam Catalog, Notification, RabbitMQ, Redis e
+Prometheus no namespace `ticketmei`. Gateway, Order e Grafana ainda não estão
 incluídos nos manifestos versionados. O teste de Notification descrito abaixo
 continua a poder usar temporariamente o RabbitMQ do Docker Compose.
 
@@ -437,8 +437,14 @@ k8s/
 │   ├── configmap.yaml
 │   ├── service.yaml
 │   └── statefulset.yaml
-└── redis/
+├── redis/
+│   ├── deployment.yaml
+│   └── service.yaml
+└── prometheus/
+    ├── configmap.yaml
     ├── deployment.yaml
+    ├── pvc.yaml
+    ├── rbac.yaml
     └── service.yaml
 ```
 
@@ -540,6 +546,36 @@ kubectl get pods,services -n ticketmei -l app=redis
 
 O Gateway deverá ligar-se ao Redis pelo endereço `redis://redis:6379` quando o
 rate limiter for integrado.
+
+### Executar Prometheus no cluster
+
+O Prometheus recolhe métricas dos pods anotados no namespace `ticketmei`, as
+métricas detalhadas da fila RabbitMQ, cAdvisor via API do Kubernetes e as
+próprias métricas. A descoberta de pods usa o ServiceAccount `prometheus` e
+RBAC com leitura de pods, services, endpoints e nodes. Os dados TSDB ficam no
+PVC `prometheus-data` (2 GiB), com retenção de sete dias. O Service publica a
+interface na porta `30090` (NodePort); também pode ser acedida por port-forward.
+
+Os Deployments de Catalog, Notification e RabbitMQ incluem annotations de
+scrape. Adicionar as mesmas annotations aos Deployments de Gateway e Order
+quando forem criados. Para aplicar e aguardar o Prometheus:
+
+```powershell
+kubectl apply --dry-run=server -f k8s/prometheus/
+kubectl apply -f k8s/prometheus/
+kubectl rollout status deployment/prometheus -n ticketmei --timeout=120s
+kubectl get pods,services,pvc -n ticketmei
+kubectl port-forward -n ticketmei service/prometheus 19090:9090
+```
+
+Abrir <http://localhost:19090/targets> para verificar os targets. Depois de
+alterar `prometheus.yml`, reiniciar o Deployment para carregar a nova
+configuração:
+
+```powershell
+kubectl rollout restart deployment/prometheus -n ticketmei
+kubectl rollout status deployment/prometheus -n ticketmei --timeout=120s
+```
 
 ### Executar e validar Catalog
 

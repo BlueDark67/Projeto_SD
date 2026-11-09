@@ -16,6 +16,10 @@ spec:
     metadata:
       labels:
         app: rabbitmq
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "15692"
+        prometheus.io/path: /metrics
     spec:
       terminationGracePeriodSeconds: 60
       containers:
