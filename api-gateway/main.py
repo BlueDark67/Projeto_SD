@@ -1,5 +1,8 @@
 import time
+import os
+from contextlib import asynccontextmanager
 
+from redis.asyncio import Redis
 from fastapi import FastAPI, Request
 from fastapi.responses import Response
 from prometheus_client import generate_latest, CONTENT_TYPE_LATEST
@@ -11,7 +14,28 @@ from monitoring.metrics import (
     gateway_request_duration_seconds
 )
 
-app = FastAPI(title="TicketMEI API Gateway")
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+
+    app.state.redis = Redis.from_url(
+        os.getenv(
+            "REDIS_URL",
+            "redis://redis:6379/0"
+        ),
+        decode_responses=True
+    )
+
+    try:
+        yield
+
+    finally:
+        await app.state.redis.aclose()
+
+
+app = FastAPI(
+    title="TicketMEI API Gateway",
+    lifespan=lifespan
+)
 
 app.include_router(events_router)
 app.include_router(orders_router) 
