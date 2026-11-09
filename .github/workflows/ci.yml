@@ -26,7 +26,7 @@ jobs:
       - name: Start stack and wait for healthy services
         run: docker compose up --detach --wait --wait-timeout 180
 
-      - name: Run professor k6 load test
+      - name: Run k6 load test
         run: docker compose --profile testing run --rm k6
 
       - name: Show service logs on failure

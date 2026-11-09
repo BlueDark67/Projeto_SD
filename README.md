@@ -398,12 +398,12 @@ O `notification/compose.yaml` gerado pelo `docker init` é apenas um template
 para execução isolada. A stack integrada da raiz executa o fluxo
 Gateway → Order → RabbitMQ → Notification.
 
-## Kubernetes — Catalog, RabbitMQ e Notification (Fase 3)
+## Kubernetes — Catalog, RabbitMQ, Redis e Notification (Fase 3)
 
 ### Âmbito e pré-requisitos
 
-Os manifestos atuais executam Catalog, Notification e RabbitMQ no namespace
-`ticketmei`. Gateway, Order, Redis, Prometheus e Grafana ainda não estão
+Os manifestos atuais executam Catalog, Notification, RabbitMQ e Redis no
+namespace `ticketmei`. Gateway, Order, Prometheus e Grafana ainda não estão
 incluídos nos manifestos versionados. O teste de Notification descrito abaixo
 continua a poder usar temporariamente o RabbitMQ do Docker Compose.
 
@@ -433,10 +433,13 @@ k8s/
 ├── notification/
 │   ├── deployment.yaml
 │   └── service.yaml
-└── rabbitmq/
-    ├── configmap.yaml
-    ├── service.yaml
-    └── statefulset.yaml
+├── rabbitmq/
+│   ├── configmap.yaml
+│   ├── service.yaml
+│   └── statefulset.yaml
+└── redis/
+    ├── deployment.yaml
+    └── service.yaml
 ```
 
 | Elemento | Catalog | Notification |
@@ -515,6 +518,28 @@ aceder ao painel de gestão localmente, usar `kubectl port-forward -n ticketmei
 service/rabbitmq 15672:15672`; para consultar métricas, encaminhar a porta
 15692. A fila `order_created` é criada pelo Order e pelo Notification quando
 estes serviços se ligam; o RabbitMQ não cria a fila por si só.
+
+### Executar Redis no cluster
+
+O Redis é executado como uma réplica num Deployment, com Service `ClusterIP`
+acessível apenas dentro do cluster em `redis:6379`. O pod inclui Redis Exporter
+na porta 9121; as annotations do pod permitem ao Prometheus existente descobri-lo
+e recolher `/metrics`. O Redis não tem autenticação nem está exposto fora do
+cluster; deve ser usado apenas por serviços internos.
+
+Esta configuração desativa RDB e AOF. É adequada para o estado temporário do
+rate limiter, que não precisa de sobreviver a reinícios; não a usar para dados
+que exijam persistência.
+
+```powershell
+kubectl apply --dry-run=server -f k8s/redis/
+kubectl apply -f k8s/redis/
+kubectl rollout status deployment/redis -n ticketmei --timeout=120s
+kubectl get pods,services -n ticketmei -l app=redis
+```
+
+O Gateway deverá ligar-se ao Redis pelo endereço `redis://redis:6379` quando o
+rate limiter for integrado.
 
 ### Executar e validar Catalog
 
