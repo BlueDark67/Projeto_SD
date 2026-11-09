@@ -11,7 +11,7 @@ RABBITMQ_URL = os.getenv(
 )
 
 ORDER_QUEUE = os.getenv(
-    "ORDER_QUEUE",
+    "RABBITMQ_QUEUE",
     "order_created"
 )
 

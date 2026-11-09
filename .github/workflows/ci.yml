@@ -27,7 +27,7 @@ jobs:
         run: docker compose up --detach --wait --wait-timeout 180
 
       - name: Run professor k6 load test
-        run: docker compose --profile test run --rm k6 run /scripts/load-test.js
+        run: docker compose --profile testing run --rm k6
 
       - name: Show service logs on failure
         if: failure()

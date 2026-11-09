@@ -55,7 +55,7 @@ Com a stack já iniciada e as credenciais do RabbitMQ definidas no `.env`, o
 mesmo teste pode ser executado localmente:
 
 ```bash
-docker compose --profile test run --rm k6 run /scripts/load-test.js
+docker compose --profile testing run --rm k6
 ```
 
 O teste gera carga no endpoint de eventos; não cria orders.

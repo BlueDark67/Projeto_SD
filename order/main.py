@@ -32,7 +32,7 @@ def home():
 @app.post(
     "/orders",
     response_model=OrderResponse,
-    status_code=status.HTTP_201_CREATED
+    status_code=status.HTTP_202_ACCEPTED
 )
 async def create_order(order: OrderCreate):
     order_id = uuid4()
