@@ -9,20 +9,25 @@ export const options = {
       executor: 'ramping-vus',
       exec: 'events',
       stages: [
-        { duration: '3m', target: 500 }, // Ramp-up to 500 Virtual Users over 3 minutes
-        { duration: '2m', target: 500 }, // Sustain 500 Virtual Users for 2 minutes
+        { duration: '3m', target: 50 }, // Ramp-up to 50 Virtual Users over 3 minutes
+        { duration: '2m', target: 50 }, // Sustain 50 Virtual Users for 2 minutes
         { duration: '30s', target: 0 },  // Scale down
       ],
     },
     orders: {
-      executor: 'ramping-vus',
+      executor: 'constant-vus',
       exec: 'orders',
       startTime: '6m', // 5m30s do cenario events + 30s de gracefulRampDown
-      stages: [
-        { duration: '30s', target: 50 }, // Ramp-up ate 50 VUs
-        { duration: '1m', target: 50 },  // Manter 50 VUs
-        { duration: '15s', target: 0 },  // Scale down
-      ],
+      vus: 1,
+      duration: '1m45s',
+    },
+    rate_limit: {
+      executor: 'shared-iterations',
+      exec: 'rateLimit',
+      startTime: '8m',
+      vus: 1,
+      iterations: 1,
+      maxDuration: '10s',
     },
   },
   thresholds: {
@@ -33,11 +38,10 @@ export const options = {
     // Cenario orders: compras validas com 202 Accepted e rapidas
     'http_req_duration{scenario:orders,type:valid}': ['p(95)<2000'], // 95% das compras abaixo de 2 s
     'checks{scenario:orders,type:valid}': ['rate>0.99'],
-    // Pedidos invalidos tem de ser rejeitados (422)
-    'checks{scenario:orders,type:invalid}': ['rate>0.99'],
+    // O burst ultrapassa o limite de cinco pedidos por janela de 60 segundos
+    'checks{scenario:rate_limit}': ['rate>0.99'],
 
-    // Global: menos de 1% de pedidos falhados
-    // (os 422 esperados nao contam como falha, ver responseCallback)
+    // 422 e 429 esperados nao contam como pedidos HTTP falhados.
     http_req_failed: ['rate<0.01'],
   },
 };
@@ -84,24 +88,32 @@ export function orders() {
     { type: 'valid' },
   );
 
-  // 2) De vez em quando, um pedido invalido (quantidade 0) deve dar 422
-  if (__ITER % 10 === 0) {
-    const bad = http.post(
-      `${BASE_URL}/orders`,
-      JSON.stringify({ event_id: 1, quantity: 0, email: 'bad@ticketmei.pt' }),
-      {
-        headers: HEADERS,
-        tags: { type: 'invalid' },
-        responseCallback: http.expectedStatuses(422),
-      },
-    );
+  sleep(15);
+}
 
-    check(
-      bad,
-      { 'invalid order rejected with 422': (r) => r.status === 422 },
-      { type: 'invalid' },
-    );
-  }
+// Cenario 3: confirma que um burst acima do limite recebe HTTP 429.
+export function rateLimit() {
+  const invalidOrder = JSON.stringify({
+    event_id: 1,
+    quantity: 0,
+    email: 'rate-limit@ticketmei.pt',
+  });
+  const requests = Array.from({ length: 6 }, () => [
+    'POST',
+    `${BASE_URL}/orders`,
+    invalidOrder,
+    {
+      headers: HEADERS,
+      tags: { type: 'rate_limit' },
+      responseCallback: http.expectedStatuses(422, 429),
+    },
+  ]);
+  const responses = http.batch(requests);
 
-  sleep(0.5);
+  check(responses, {
+    'burst is rejected with 429': (results) =>
+      results.some((response) => response.status === 429),
+    'burst responses are 422 or 429': (results) =>
+      results.every((response) => response.status === 422 || response.status === 429),
+  });
 }

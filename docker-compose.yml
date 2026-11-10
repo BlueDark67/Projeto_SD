@@ -17,12 +17,27 @@ services:
       retries: 5
       start_period: 10s
 
+  redis:
+    image: redis:7.4-alpine
+    container_name: redis
+    command: ["redis-server", "--save", "", "--appendonly", "no"]
+    networks:
+      - ticketmei-net
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
   api-gateway:
     build: ./api-gateway
     container_name: api-gateway
     environment:
       CATALOG_URL: http://catalog:8001
       ORDER_URL: http://order:8002
+      REDIS_URL: redis://redis:6379/0
+      RATE_LIMIT_REQUESTS: "5"
+      RATE_LIMIT_WINDOW_SECONDS: "60"
     ports:
       - "8000:8000"
     networks:
@@ -31,6 +46,8 @@ services:
       catalog:
         condition: service_healthy
       order:
+        condition: service_healthy
+      redis:
         condition: service_healthy
     healthcheck:
       test: ["CMD", "python", "-c", "from urllib.request import urlopen; urlopen('http://localhost:8000/metrics')"]

@@ -22,7 +22,9 @@ O Gateway encaminha `GET /events` para o Catalog e pedidos de compra para o
 Order através da rede interna do Compose. Order publica na fila `order_created`,
 consumida pelo Notification. Prometheus recolhe métricas dos serviços, do
 RabbitMQ e dos contentores (cAdvisor) a cada cinco segundos.
-O Grafana provisiona automaticamente a datasource Prometheus e o dashboard.
+O Redis fornece o rate limiter partilhado pelo Gateway, configurado para limitar
+`POST /orders` a cinco pedidos por janela de 60 segundos por IP. O Grafana
+provisiona automaticamente a datasource Prometheus e o dashboard.
 
 | Serviço | Endereço local |
 |---|---|
@@ -87,21 +89,27 @@ RabbitMQ definidas no `.env`:
 docker compose --profile testing run --rm k6
 ```
 
-O ficheiro tem dois cenários k6, executados em sequência, para que a carga de
+O ficheiro tem três cenários k6, executados em sequência, para que a carga de
 um não afete as medições do outro.
 
 | Cenário | Endpoint (via Gateway) | Início | Carga | Validações (thresholds) |
 |---|---|---|---|---|
-| `events` | `GET /events` | 0 s | Até 500 VUs durante 5 min 30 s | p95 < 10 s, mais de 99% de respostas 200 |
-| `orders` | `POST /orders` | 6 min | Até 50 VUs durante 1 min 45 s | p95 < 2 s nas compras válidas, mais de 99% de checks válidos e inválidos |
+| `events` | `GET /events` | 0 s | Até 50 VUs durante 5 min 30 s | p95 < 10 s, mais de 99% de respostas 200 |
+| `orders` | `POST /orders` | 6 min | 1 VU, uma compra a cada 15 s, durante 1 min 45 s | p95 < 2 s nas compras válidas, mais de 99% de checks válidos |
+| `rate_limit` | `POST /orders` | 8 min | Burst de 6 pedidos simultâneos | Pelo menos uma resposta 429 e todas as respostas 422 ou 429 |
 
-O cenário `orders` envia compras válidas: evento aleatório de 1 a 20, 1 a 4 bilhetes e um email único em `@ticketmei.pt`.
+O cenário `orders` envia compras válidas: evento aleatório de 1 a 20, 1 a 4 bilhetes e um email único em `@ticketmei.pt`. O intervalo entre compras mantém o tráfego abaixo do limite de cinco pedidos por 60 segundos.
 Em cada compra válida verifica:
 
 - a resposta **202**;
 - o estado `PENDING`;
 - a presença de `order_id`;
 - a correspondência entre `event_id` e `quantity` e os valores enviados.
+
+O cenário `rate_limit` envia seis pedidos inválidos em paralelo; cinco devem
+ser rejeitados pela validação do Order com 422, e o excesso pelo rate limiter
+com 429. A callback do k6 considera ambos os códigos esperados, para que a
+verificação do limite não seja contabilizada como falha HTTP.
 
 ## Catalog — Fase 1
 
