@@ -68,6 +68,12 @@ mensagens na fila `order_created` (total, prontas e não confirmadas).
 O workflow [ci.yml](./.github/workflows/ci.yml) é executado em `push`,
 `pull_request` e manualmente. Valida a configuração, constrói as imagens,
 inicia a stack e executa os testes k6 em [k6/load-test.js](./k6/load-test.js).
+Também identifica alterações em `api-gateway/`, `catalog/`, `order/` e
+`notification/` e constrói apenas as imagens dos serviços afetados. Em `push`,
+publica-as em `ghcr.io/` com a tag `sha-<Git SHA completo>` usando
+`GITHUB_TOKEN`; em pull requests, apenas constrói as imagens, sem publicar.
+Uma execução manual constrói as quatro imagens, também sem publicar. O workflow
+requer que o repositório permita escrita de packages para GitHub Actions.
 
 O serviço `k6` segue o Compose fornecido pela docente. Usa o profile `testing`,
 monta a pasta `k6/` em `/ci-scripts`, que é também a pasta de trabalho, e corre
@@ -729,8 +735,7 @@ kubectl rollout status deployment/prometheus -n ticketmei --timeout=120s
 
 O Grafana usa a datasource Prometheus em `http://prometheus:9090` e provisiona
 os dashboards TicketMEI Metrics e TicketMEI Kubernetes na pasta `Monitoring`.
-O Dashboard Kubernetes é uma cópia versionada do que já existia provisionado no
-cluster. O PVC `grafana-data` persiste o estado da aplicação e o Service NodePort
+O PVC `grafana-data` persiste o estado da aplicação e o Service NodePort
 expõe a interface na porta `30300`.
 
 O manifesto de dashboards é gerado a partir dos dois ficheiros JSON. Ao alterar

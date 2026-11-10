@@ -1,14 +1,19 @@
-name: Workflow Projeto_SD
+name: CI and publish service images
 
 on:
   push:
   pull_request:
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
   compose-and-k6:
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    permissions:
+      contents: read
     env:
       RABBITMQ_USER: ci_user
       RABBITMQ_PASSWORD: ci_password
@@ -36,3 +41,110 @@ jobs:
       - name: Stop Compose stack
         if: always()
         run: docker compose down --remove-orphans
+
+  detect-service-changes:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      matrix: ${{ steps.matrix.outputs.matrix }}
+      has-changes: ${{ steps.matrix.outputs.has-changes }}
+    steps:
+      - name: Detect changed services
+        id: filter
+        if: github.event_name != 'workflow_dispatch'
+        uses: dorny/paths-filter@v3
+        with:
+          token: ${{ github.token }}
+          filters: |
+            api_gateway:
+              - 'api-gateway/**'
+            catalog:
+              - 'catalog/**'
+            order:
+              - 'order/**'
+            notification:
+              - 'notification/**'
+
+      - name: Build service matrix
+        id: matrix
+        env:
+          API_GATEWAY_CHANGED: ${{ steps.filter.outputs.api_gateway }}
+          CATALOG_CHANGED: ${{ steps.filter.outputs.catalog }}
+          ORDER_CHANGED: ${{ steps.filter.outputs.order }}
+          NOTIFICATION_CHANGED: ${{ steps.filter.outputs.notification }}
+        shell: bash
+        run: |
+          if [[ "$GITHUB_EVENT_NAME" == "workflow_dispatch" ]]; then
+            services='[{"service":"api-gateway","image":"ticketmei-gateway"},{"service":"catalog","image":"ticketmei-catalog"},{"service":"order","image":"ticketmei-order"},{"service":"notification","image":"ticketmei-notification"}]'
+          else
+            services=$(jq -cn \
+              --arg gateway "$API_GATEWAY_CHANGED" \
+              --arg catalog "$CATALOG_CHANGED" \
+              --arg order "$ORDER_CHANGED" \
+              --arg notification "$NOTIFICATION_CHANGED" \
+              '[
+                if $gateway == "true" then {"service":"api-gateway","image":"ticketmei-gateway"} else empty end,
+                if $catalog == "true" then {"service":"catalog","image":"ticketmei-catalog"} else empty end,
+                if $order == "true" then {"service":"order","image":"ticketmei-order"} else empty end,
+                if $notification == "true" then {"service":"notification","image":"ticketmei-notification"} else empty end
+              ]')
+          fi
+
+          echo "matrix={\"include\":$services}" >> "$GITHUB_OUTPUT"
+          if [[ "$services" == "[]" ]]; then
+            echo "has-changes=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "has-changes=true" >> "$GITHUB_OUTPUT"
+          fi
+
+  publish-service-images:
+    needs:
+      - compose-and-k6
+      - detect-service-changes
+    if: needs.detect-service-changes.outputs.has-changes == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJSON(needs.detect-service-changes.outputs.matrix) }}
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Log in to GitHub Container Registry
+        if: github.event_name == 'push'
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Prepare image owner
+        id: owner
+        shell: bash
+        run: echo "value=${GITHUB_REPOSITORY_OWNER,,}" >> "$GITHUB_OUTPUT"
+
+      - name: Generate image metadata
+        id: metadata
+        uses: docker/metadata-action@v5
+        with:
+          images: ghcr.io/${{ steps.owner.outputs.value }}/${{ matrix.image }}
+          tags: |
+            type=sha,format=long,prefix=sha-
+
+      - name: Build and publish image
+        uses: docker/build-push-action@v6
+        with:
+          context: ./${{ matrix.service }}
+          push: ${{ github.event_name == 'push' }}
+          tags: ${{ steps.metadata.outputs.tags }}
+          labels: ${{ steps.metadata.outputs.labels }}
+          cache-from: type=gha,scope=${{ matrix.service }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.service }}
