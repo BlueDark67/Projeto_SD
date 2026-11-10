@@ -88,6 +88,9 @@ services:
       RABBITMQ_URL: amqp://${RABBITMQ_USER:?}:${RABBITMQ_PASSWORD:?}@rabbitmq:5672/
       RABBITMQ_QUEUE: order_created
       MAX_TICKETS_PER_ORDER: ${MAX_TICKETS_PER_ORDER:-10}
+      ORDER_DATABASE_PATH: /var/lib/order/orders.db
+    volumes:
+      - order-data:/var/lib/order
     ports:
       - "8002:8002"
     networks:
@@ -175,5 +178,6 @@ services:
 
 volumes:
   rabbitmq-data:
+  order-data:
   prometheus-data:
   grafana-data:

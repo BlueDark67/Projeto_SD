@@ -43,6 +43,8 @@ O Grafana provisiona automaticamente a datasource Prometheus e o dashboard.
 
 Para parar os serviços sem apagar os dados persistentes, executar
 `docker compose down`.
+Os dados do RabbitMQ, Order, Prometheus e Grafana ficam em volumes nomeados;
+`docker compose down -v` remove esses volumes e apaga esses dados.
 
 ### Monitorização
 
@@ -530,6 +532,7 @@ k8s/
 │   └── service.yaml
 ├── order/
 │   ├── deployment.yaml
+│   ├── pvc.yaml
 │   └── service.yaml
 ├── rabbitmq/
 │   ├── configmap.yaml
@@ -562,6 +565,28 @@ k8s/
 | Service interno | `api-gateway:8000` (NodePort 30080) | `catalog:8001` | `order:8002` | `notification:8003` |
 | Configuração adicional | URLs internas de Catalog/Order e Redis | ConfigMap `catalog-events` | Secret `rabbitmq-connection` | Secret `rabbitmq-connection` |
 | Porta local para testes por port-forward | 18000 | 18001 | 18002 | 18003 |
+
+### Dados persistentes
+
+Os volumes persistem os dados quando os pods/contentores são recriados, desde
+que os PVCs ou volumes nomeados não sejam removidos.
+
+| Componente | Dados | Armazenamento |
+|---|---|---|
+| Order | Compras e respetivos estados | SQLite no PVC `order-data` (1 GiB); volume nomeado `order-data` no Compose |
+| RabbitMQ | Estado do broker e mensagens duráveis | PVC `data-rabbitmq-0` (1 GiB) no Kubernetes; volume `rabbitmq-data` no Compose |
+| Prometheus | Séries temporais (retenção de sete dias) | PVC `prometheus-data` (2 GiB) no Kubernetes; volume `prometheus-data` no Compose |
+| Grafana | Base de dados local, utilizadores e estado | PVC `grafana-data` (1 GiB) no Kubernetes; volume `grafana-data` no Compose |
+
+O Order guarda as compras em SQLite no caminho definido por
+`ORDER_DATABASE_PATH` (no Kubernetes, `/var/lib/order/orders.db`). O estado
+`PENDING` é gravado antes da publicação no RabbitMQ; uma falha de publicação
+fica registada como `FAILED`.
+
+O Catalog serve eventos versionados no ConfigMap, o Gateway é stateless e o
+Notification não mantém dados de negócio próprios. O Redis guarda apenas as
+chaves temporárias do rate limiter; os seus dados não precisam de sobreviver a
+um reinício.
 
 Os serviços de aplicação usam `imagePullPolicy: IfNotPresent`, requests de
 CPU/memória de `100m`/`128Mi` e limits de `500m`/`256Mi` por pod. As imagens

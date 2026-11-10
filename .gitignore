@@ -227,3 +227,4 @@ __marimo__/
 project-context/*
 catalog/data/events.json
 py_test.py
+order/data/orders.db

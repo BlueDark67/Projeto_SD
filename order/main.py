@@ -1,5 +1,6 @@
 import logging
 import os
+import sqlite3
 import time
 from uuid import UUID, uuid4
 
@@ -16,6 +17,7 @@ from monitoring.metrics import (
     order_requests_total,
     orders_initiated_total,
 )
+from storage import get_order as load_order, save_order
 
 
 app = FastAPI(title="TicketMEI Order Service")
@@ -23,9 +25,6 @@ app = FastAPI(title="TicketMEI Order Service")
 logger = logging.getLogger(__name__)
 MAX_TICKETS_PER_ORDER = int(os.getenv("MAX_TICKETS_PER_ORDER", "10"))
 TICKET_PRICE_EUR = Decimal(os.getenv("TICKET_PRICE_EUR", "10.00"))
-
-# Armazenamento temporario em memoria
-orders: dict[UUID, OrderResponse] = {}
 
 
 @app.get("/")
@@ -59,6 +58,15 @@ async def create_order(order: OrderCreate):
     status=OrderStatus.PENDING
 )
 
+    try:
+        save_order(new_order)
+    except (OSError, sqlite3.Error):
+        logger.exception("Failed to persist order before publishing")
+        raise HTTPException(
+            status_code=503,
+            detail="Order storage unavailable"
+        )
+
     # Publicar o evento no RabbitMQ
     try:
         await publish_order_created(new_order)
@@ -67,7 +75,14 @@ async def create_order(order: OrderCreate):
         logger.exception("Failed to publish OrderCreated")
 
         new_order.status = OrderStatus.FAILED
-        orders[order_id] = new_order
+        try:
+            save_order(new_order)
+        except (OSError, sqlite3.Error):
+            logger.exception("Failed to persist failed order")
+            raise HTTPException(
+                status_code=503,
+                detail="Order storage unavailable"
+            )
 
         orders_initiated_total.labels(
             status=new_order.status.value
@@ -78,9 +93,6 @@ async def create_order(order: OrderCreate):
             detail="Message broker unavailable"
         )
 
-    # Registar a compra apos a publicacao
-    orders[order_id] = new_order
-
     orders_initiated_total.labels(
         status=new_order.status.value
     ).inc()
@@ -90,7 +102,14 @@ async def create_order(order: OrderCreate):
 
 @app.get("/orders/{order_id}", response_model=OrderResponse)
 def get_order(order_id: UUID):
-    order = orders.get(order_id)
+    try:
+        order = load_order(order_id)
+    except (OSError, sqlite3.Error):
+        logger.exception("Failed to read order from storage")
+        raise HTTPException(
+            status_code=503,
+            detail="Order storage unavailable"
+        )
 
     if order is None:
         raise HTTPException(

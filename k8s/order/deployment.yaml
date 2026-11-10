@@ -5,6 +5,8 @@ metadata:
   namespace: ticketmei
 spec:
   replicas: 1
+  strategy:
+    type: Recreate
   selector:
     matchLabels:
       app: order
@@ -36,6 +38,8 @@ spec:
               value: "10"
             - name: TICKET_PRICE_EUR
               value: "10.00"
+            - name: ORDER_DATABASE_PATH
+              value: /var/lib/order/orders.db
           resources:
             requests:
               cpu: 100m
@@ -43,6 +47,9 @@ spec:
             limits:
               cpu: 500m
               memory: 256Mi
+          volumeMounts:
+            - name: order-data
+              mountPath: /var/lib/order
           startupProbe:
             httpGet:
               path: /metrics
@@ -62,3 +69,7 @@ spec:
               port: http
             periodSeconds: 10
             timeoutSeconds: 2
+      volumes:
+        - name: order-data
+          persistentVolumeClaim:
+            claimName: order-data

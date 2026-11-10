@@ -2,17 +2,18 @@ from unittest.mock import AsyncMock, patch
 
 from fastapi.testclient import TestClient
 
-from main import app, orders
+import storage
+from main import app
 from models.order import OrderStatus
+from storage import delete_order, get_all_orders, get_order
 
 
 client = TestClient(app)
 
 
-def test_order_failed_when_rabbitmq_unavailable():
-
-    # Guardar os IDs existentes antes do teste
-    existing_orders = set(orders.keys())
+def test_order_failed_when_rabbitmq_unavailable(tmp_path, monkeypatch):
+    monkeypatch.setattr(storage, "DATABASE_PATH", str(tmp_path / "orders.db"))
+    existing_orders = {order.order_id for order in get_all_orders()}
 
     order_data = {
         "event_id": 1,
@@ -38,20 +39,19 @@ def test_order_failed_when_rabbitmq_unavailable():
     # Confirmar HTTP 503
     assert response.status_code == 503
 
-    # Confirmar que surgiu uma nova compra
-    new_order_ids = set(orders.keys()) - existing_orders
+    new_order_ids = {
+        order.order_id for order in get_all_orders()
+    } - existing_orders
 
     assert len(new_order_ids) == 1
 
     order_id = new_order_ids.pop()
 
-    # Confirmar o estado FAILED
-    assert orders[order_id].status == OrderStatus.FAILED
+    assert get_order(order_id).status == OrderStatus.FAILED
 
     # Confirmar que a mensagem de erro esta correta
     assert response.json()["detail"] == (
         "Message broker unavailable"
     )
 
-    # Remover apenas a compra criada pelo teste
-    del orders[order_id]
+    delete_order(order_id)
