@@ -398,14 +398,12 @@ O `notification/compose.yaml` gerado pelo `docker init` é apenas um template
 para execução isolada. A stack integrada da raiz executa o fluxo
 Gateway → Order → RabbitMQ → Notification.
 
-## Kubernetes — Catalog, RabbitMQ, Redis, Prometheus, Grafana e Notification (Fase 3)
+## Kubernetes — stack completa (Fase 3)
 
 ### Âmbito e pré-requisitos
 
-Os manifestos atuais executam Catalog, Notification, RabbitMQ, Redis,
-Prometheus e Grafana no namespace `ticketmei`. Gateway e Order ainda não estão
-incluídos nos manifestos versionados. O teste de Notification descrito abaixo
-continua a poder usar temporariamente o RabbitMQ do Docker Compose.
+Os manifestos Kubernetes cobrem Gateway, Catalog, Order, Notification,
+RabbitMQ, Redis, Prometheus e Grafana no namespace `ticketmei`.
 
 É necessário Docker Desktop com contentores Linux, Kubernetes ativado e
 `kubectl` disponível. A validação foi realizada com o provisionador **Kubeadm**,
@@ -421,6 +419,100 @@ O nó deve estar `Ready` e os componentes internos devem terminar o arranque.
 Os comandos desta secção destinam-se a **PowerShell, na raiz do repositório**.
 Não exigem ativar o ambiente virtual Python.
 
+### Migrar e iniciar a stack completa
+
+O Gateway é o ponto de entrada externo (`NodePort` 30080). Catalog, Order,
+Notification, RabbitMQ e Redis comunicam através dos Services internos do
+cluster. As imagens locais devem ser construídas antes de aplicar os Deployments;
+o Kubernetes não usa automaticamente as imagens do Docker Compose.
+
+Ativar Kubernetes no Docker Desktop, confirmar que o nó está `Ready` e criar
+o namespace:
+
+```powershell
+kubectl config use-context docker-desktop
+kubectl get nodes
+kubectl apply -f k8s/namespace.yaml
+```
+
+Construir as imagens com as tags esperadas pelos manifestos:
+
+```powershell
+docker build -t ticketmei-gateway:k8s-local ./api-gateway
+docker build -t ticketmei-catalog:k8s-local ./catalog
+docker build -t ticketmei-order:k8s-local ./order
+docker build -t ticketmei-notification:k8s-local ./notification
+```
+
+Antes de iniciar o RabbitMQ e os serviços de compra, criar os Secrets
+`rabbitmq-credentials` e `rabbitmq-connection` conforme a secção RabbitMQ
+abaixo. Usar as credenciais já existentes no broker; a URL do Secret deve
+usar o endereço interno `rabbitmq:5672`.
+
+Aplicar e aguardar primeiro a infraestrutura para que RabbitMQ e Redis estejam
+disponíveis antes do arranque dos serviços dependentes:
+
+```powershell
+kubectl apply -f k8s/rabbitmq/
+kubectl apply -f k8s/redis/
+kubectl rollout status statefulset/rabbitmq -n ticketmei --timeout=180s
+kubectl rollout status deployment/redis -n ticketmei --timeout=180s
+```
+
+Aplicar depois os serviços de aplicação e monitorização:
+
+```powershell
+kubectl apply -f k8s/catalog/
+kubectl apply -f k8s/order/
+kubectl apply -f k8s/notification/
+kubectl apply -f k8s/gateway/
+kubectl apply -f k8s/prometheus/
+kubectl apply -f k8s/grafana/
+```
+
+Esperar que todos os workloads fiquem prontos e consultar o estado:
+
+```powershell
+kubectl rollout status statefulset/rabbitmq -n ticketmei --timeout=180s
+kubectl rollout status deployment/redis -n ticketmei --timeout=180s
+kubectl rollout status deployment/catalog -n ticketmei --timeout=180s
+kubectl rollout status deployment/order -n ticketmei --timeout=180s
+kubectl rollout status deployment/notification -n ticketmei --timeout=180s
+kubectl rollout status deployment/api-gateway -n ticketmei --timeout=180s
+kubectl rollout status deployment/prometheus -n ticketmei --timeout=180s
+kubectl rollout status deployment/grafana -n ticketmei --timeout=180s
+kubectl get pods,services,pvc -n ticketmei
+```
+
+| Serviço | Endereço local |
+|---|---|
+| API Gateway | <http://localhost:30080> |
+| Eventos (via Gateway) | <http://localhost:30080/events> |
+| Métricas do Gateway | <http://localhost:30080/metrics> |
+| Prometheus | <http://localhost:30090> |
+| Prometheus — estado dos targets | <http://localhost:30090/targets> |
+| Grafana | <http://localhost:30300> |
+
+Para validar uma compra e a publicação da notificação, executar:
+
+```powershell
+$eventos = Invoke-RestMethod "http://localhost:30080/events"
+$corpo = @{
+    event_id = $eventos[0].id
+    quantity = 1
+    email = "cliente@example.com"
+} | ConvertTo-Json
+$compra = Invoke-RestMethod -Method Post -Uri "http://localhost:30080/orders" -ContentType "application/json" -Body $corpo
+$compra | Format-List
+kubectl logs -n ticketmei deployment/notification --since=5m |
+    Select-String -SimpleMatch $compra.order_id
+```
+
+Espera-se uma resposta `PENDING` e um registo `Notification sent` com o mesmo
+`order_id`. O limite de pedidos do Gateway aplica-se também no Kubernetes.
+Para diagnosticar falhas, consultar `kubectl describe pods -n ticketmei` e
+`kubectl logs -n ticketmei deployment/<serviço>`.
+
 ### Organização e configuração
 
 ```text
@@ -430,7 +522,13 @@ k8s/
 │   ├── deployment.yaml
 │   ├── service.yaml
 │   └── events-configmap.yaml
+├── gateway/
+│   ├── deployment.yaml
+│   └── service.yaml
 ├── notification/
+│   ├── deployment.yaml
+│   └── service.yaml
+├── order/
 │   ├── deployment.yaml
 │   └── service.yaml
 ├── rabbitmq/
@@ -456,18 +554,19 @@ k8s/
     └── service.yaml
 ```
 
-| Elemento | Catalog | Notification |
-|---|---|---|
-| Deployment / Service | `catalog` | `notification` |
-| Réplicas no manifesto | 2 | 1 |
-| Imagem de teste local | `ticketmei-catalog:k8s-local` | `ticketmei-notification:k8s-local` |
-| Service interno (`ClusterIP`) | `catalog:8001` | `notification:8003` |
-| Configuração adicional | ConfigMap `catalog-events` | Secret `rabbitmq-connection`, chave `RABBITMQ_URL` |
-| Porta local para testes por port-forward | 18001 | 18003 |
+| Elemento | Gateway | Catalog | Order | Notification |
+|---|---|---|---|---|
+| Deployment / Service | `api-gateway` | `catalog` | `order` | `notification` |
+| Réplicas no manifesto | 2 | 2 | 1 | 1 |
+| Imagem de teste local | `ticketmei-gateway:k8s-local` | `ticketmei-catalog:k8s-local` | `ticketmei-order:k8s-local` | `ticketmei-notification:k8s-local` |
+| Service interno | `api-gateway:8000` (NodePort 30080) | `catalog:8001` | `order:8002` | `notification:8003` |
+| Configuração adicional | URLs internas de Catalog/Order e Redis | ConfigMap `catalog-events` | Secret `rabbitmq-connection` | Secret `rabbitmq-connection` |
+| Porta local para testes por port-forward | 18000 | 18001 | 18002 | 18003 |
 
-Ambos usam `imagePullPolicy: IfNotPresent`, requests de CPU/memória de
-`100m`/`128Mi` e limits de `500m`/`256Mi` por pod. As imagens locais têm de estar
-disponíveis no nó; esta configuração foi testada com Kubeadm no Docker Desktop.
+Os serviços de aplicação usam `imagePullPolicy: IfNotPresent`, requests de
+CPU/memória de `100m`/`128Mi` e limits de `500m`/`256Mi` por pod. As imagens
+locais têm de estar disponíveis no nó; esta configuração foi testada com Kubeadm
+no Docker Desktop.
 As tags locais serão substituídas por imagens GHCR com Git SHA na integração CI/CD.
 
 As probes HTTP usam `/metrics`. A startup probe permite aproximadamente 60 s
@@ -514,7 +613,24 @@ $rabbitSecret = @{
     }
 } | ConvertTo-Json -Depth 5
 $rabbitSecret | kubectl apply -f -
+$rabbitUserEncoded = [uri]::EscapeDataString($env:RABBITMQ_USER)
+$rabbitPasswordEncoded = [uri]::EscapeDataString($env:RABBITMQ_PASSWORD)
+$rabbitConnectionSecret = @{
+    apiVersion = "v1"
+    kind = "Secret"
+    metadata = @{
+        name = "rabbitmq-connection"
+        namespace = "ticketmei"
+    }
+    type = "Opaque"
+    stringData = @{
+        RABBITMQ_URL = "amqp://${rabbitUserEncoded}:${rabbitPasswordEncoded}@rabbitmq:5672/"
+    }
+} | ConvertTo-Json -Depth 5
+$rabbitConnectionSecret | kubectl apply -f -
 Remove-Variable rabbitSecret
+Remove-Variable rabbitConnectionSecret
+Remove-Variable rabbitUserEncoded, rabbitPasswordEncoded
 Remove-Item Env:RABBITMQ_USER, Env:RABBITMQ_PASSWORD
 ```
 
@@ -552,8 +668,8 @@ kubectl rollout status deployment/redis -n ticketmei --timeout=120s
 kubectl get pods,services -n ticketmei -l app=redis
 ```
 
-O Gateway deverá ligar-se ao Redis pelo endereço `redis://redis:6379` quando o
-rate limiter for integrado.
+O Gateway usa o Redis através de `redis://redis:6379/0` para partilhar o estado
+do rate limiter entre réplicas.
 
 ### Executar Prometheus no cluster
 
@@ -564,9 +680,8 @@ RBAC com leitura de pods, services, endpoints e nodes. Os dados TSDB ficam no
 PVC `prometheus-data` (2 GiB), com retenção de sete dias. O Service publica a
 interface na porta `30090` (NodePort); também pode ser acedida por port-forward.
 
-Os Deployments de Catalog, Notification e RabbitMQ incluem annotations de
-scrape. Adicionar as mesmas annotations aos Deployments de Gateway e Order
-quando forem criados. Para aplicar e aguardar o Prometheus:
+Os Deployments dos quatro serviços de aplicação incluem annotations de scrape;
+RabbitMQ e Redis também expõem métricas. Para aplicar e aguardar o Prometheus:
 
 ```powershell
 kubectl apply --dry-run=server -f k8s/prometheus/
@@ -694,10 +809,10 @@ Antes do arranque, deve existir no namespace `ticketmei` o Secret
 `rabbitmq-connection`, com a chave `RABBITMQ_URL`. O Deployment define a fila
 `order_created`, declarada como durável pelo consumidor.
 
-Na integração final, a URL deve apontar para o Service RabbitMQ do cluster,
-acordado como `rabbitmq:5672`, com as credenciais e o virtual host corretos.
-O Kubernetes não importa o `.env` do Compose. O provisionamento do broker e do
-Secret deve ser alinhado com a infraestrutura do grupo; não versionar credenciais.
+Na stack Kubernetes completa, a URL aponta para o Service RabbitMQ do cluster
+(`rabbitmq:5672`), com as credenciais existentes e o virtual host correto. O
+Kubernetes não importa o `.env` do Compose; criar os Secrets explicitamente e
+nunca versionar credenciais.
 
 ### Teste temporário: RabbitMQ do Compose → Notification Kubernetes
 
@@ -801,26 +916,18 @@ zero réplicas é temporária: o manifesto continua a definir uma, e uma nova
 aplicação do manifesto volta a iniciar o consumidor Kubernetes. Coordenar esta
 operação quando ArgoCD estiver ativo, pois a sincronização pode repor as réplicas.
 
-### Evidência e integração pendente
+### Validação e estado da migração
 
-Validação manual realizada em **2026-11-08**:
+A migração local foi validada no Kubernetes do Docker Desktop: os oito
+componentes iniciaram, os endpoints do Gateway, Prometheus e Grafana responderam,
+e os 11 targets Prometheus ficaram `up`. Uma compra enviada por
+`http://localhost:30080/orders` respondeu `PENDING` e foi consumida pelo
+Notification no mesmo cluster, confirmada pelo `order_id` nos logs.
 
-- Catalog: duas réplicas `1/1 Running`, sem reinícios, com 100 eventos cada e
-  SHA-256 idêntico (`4aa6644775133f0b0d78dd78d90c361ecb3678f8129284533b3c993642dd2c54`).
-- Service Catalog: endpoints correspondentes aos dois IPs dos pods prontos;
-  consulta de `/events/1` e exposição de métricas funcionais.
-- Notification Kubernetes: compra `7263748c-b763-4640-858b-035f8cb7c2be`
-  processada com `status=SENT`, usando o broker do Compose e com o consumidor
-  Compose parado.
-- Métricas Notification: contador `SENT=1`, uma observação e duração total
-  de aproximadamente **0,10123 s**; fila com zero mensagens prontas, zero por
-  confirmar e um consumidor.
-
-Estes resultados documentam a execução observada; não são testes automatizados.
-Continuam pendentes a ligação ao RabbitMQ dentro do cluster, a recolha Prometheus
-dos pods e os dashboards no ambiente Kubernetes, as imagens GHCR com tags por
-Git SHA e o deployment automático via GitHub Actions/ArgoCD. Os comandos manuais
-desta secção destinam-se à validação inicial, não substituem a entrega automatizada.
+Esta validação confirma a execução manual das imagens locais e dos manifestos;
+não substitui testes automatizados. A publicação das imagens no GHCR com tags
+por Git SHA e o deployment automático via GitHub Actions/ArgoCD continuam fora
+desta migração manual.
 
 ## Apoio de IA
 
