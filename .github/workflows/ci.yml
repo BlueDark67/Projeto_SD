@@ -153,3 +153,89 @@ jobs:
           labels: ${{ steps.metadata.outputs.labels }}
           cache-from: type=gha,scope=${{ matrix.service }}
           cache-to: type=gha,mode=max,scope=${{ matrix.service }}
+
+  update-kubernetes-image-tags:
+    needs:
+      - detect-service-changes
+      - publish-service-images
+    if: github.event_name == 'push' && needs.detect-service-changes.outputs.has-changes == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    concurrency:
+      group: update-k8s-image-tags-${{ github.ref }}
+      cancel-in-progress: false
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.ref }}
+          fetch-depth: 0
+
+      - name: Update images in Kubernetes manifests
+        env:
+          SERVICE_MATRIX: ${{ needs.detect-service-changes.outputs.matrix }}
+          IMAGE_OWNER: ${{ github.repository_owner }}
+          IMAGE_TAG: sha-${{ github.sha }}
+        run: |
+          python - <<'PY'
+          import json
+          import os
+          import re
+          from pathlib import Path
+
+          services = {
+              "api-gateway": ("k8s/gateway/deployment.yaml", "ticketmei-gateway"),
+              "catalog": ("k8s/catalog/deployment.yaml", "ticketmei-catalog"),
+              "order": ("k8s/order/deployment.yaml", "ticketmei-order"),
+              "notification": ("k8s/notification/deployment.yaml", "ticketmei-notification"),
+          }
+          owner = os.environ["IMAGE_OWNER"].lower()
+          tag = os.environ["IMAGE_TAG"]
+          matrix = json.loads(os.environ["SERVICE_MATRIX"])
+
+          for item in matrix["include"]:
+              service = item["service"]
+              manifest, image = services[service]
+              path = Path(manifest)
+              lines = path.read_text(encoding="utf-8").splitlines(keepends=True)
+              image_lines = [
+                  index for index, line in enumerate(lines)
+                  if re.match(r"^\s*image:\s*", line)
+              ]
+              if len(image_lines) != 1:
+                  raise SystemExit(f"Expected one container image in {manifest}")
+
+              index = image_lines[0]
+              current = lines[index].strip().split(":", 1)[1].strip()
+              target = f"ghcr.io/{owner}/{image}:{tag}"
+              local_image = f"{image}:k8s-local"
+              registry_prefix = f"ghcr.io/{owner}/{image}:sha-"
+              if current == target:
+                  continue
+              if current != local_image and not current.startswith(registry_prefix):
+                  raise SystemExit(f"Unexpected image in {manifest}: {current}")
+
+              indent = lines[index][:len(lines[index]) - len(lines[index].lstrip())]
+              newline = "\r\n" if lines[index].endswith("\r\n") else "\n"
+              lines[index] = f"{indent}image: {target}{newline}"
+              path.write_text("".join(lines), encoding="utf-8")
+          PY
+
+      - name: Commit and push manifest updates
+        env:
+          IMAGE_TAG: sha-${{ github.sha }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add k8s/gateway/deployment.yaml k8s/catalog/deployment.yaml k8s/order/deployment.yaml k8s/notification/deployment.yaml
+
+          if git diff --cached --quiet; then
+            echo "Kubernetes manifests already reference ${IMAGE_TAG}; nothing to commit."
+            exit 0
+          fi
+
+          git commit \
+            -m "chore(k8s): update service images to ${IMAGE_TAG}" \
+            -m "Co-authored-by: Copilot <223556219+Copilot@users.noreply.github.com>"
+          git push origin "HEAD:${GITHUB_REF}"

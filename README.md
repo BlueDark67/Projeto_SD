@@ -74,6 +74,9 @@ publica-as em `ghcr.io/` com a tag `sha-<Git SHA completo>` usando
 `GITHUB_TOKEN`; em pull requests, apenas constrói as imagens, sem publicar.
 Uma execução manual constrói as quatro imagens, também sem publicar. O workflow
 requer que o repositório permita escrita de packages para GitHub Actions.
+Depois de publicar com sucesso, atualiza apenas os Deployments dos serviços
+alterados em `k8s/` para a imagem `ghcr.io/<owner>/<imagem>:sha-<Git SHA>` e
+faz commit dessa alteração na branch do `push`.
 
 O serviço `k6` segue o Compose fornecido pela docente. Usa o profile `testing`,
 monta a pasta `k6/` em `/ci-scripts`, que é também a pasta de trabalho, e corre
