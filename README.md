@@ -566,6 +566,45 @@ k8s/
     └── service.yaml
 ```
 
+### Argo CD: sincronização automática
+
+O Argo CD acompanha a branch `main` do repositório, procura
+recursivamente manifestos em `k8s/` e sincroniza-os no namespace `ticketmei`.
+O `AppProject` restringe o repositório e os recursos de cluster permitidos.
+A sincronização automática aplica alterações, corrige desvios (`selfHeal`) e
+remove recursos eliminados dos manifestos (`prune`). A primeira sincronização
+coloca os workloads na escala definida nos YAMLs.
+
+Instalar a versão estável fixada do Argo CD no contexto `docker-desktop`:
+
+```powershell
+kubectl config use-context docker-desktop
+kubectl create namespace argocd --dry-run=client -o yaml | kubectl apply -f -
+kubectl apply --server-side --force-conflicts -n argocd `
+    -f https://raw.githubusercontent.com/argoproj/argo-cd/v3.6.1/manifests/install.yaml
+kubectl rollout status deployment/argocd-server -n argocd --timeout=300s
+kubectl apply -f argocd/project.yaml
+kubectl apply -f argocd/application.yaml
+kubectl get applications -n argocd
+```
+
+Cria um fine-grained personal access token limitado a `BlueDark67/Projeto_SD`, com apenas `Contents: Read`, e regista-o interativamente:
+
+O estado da Application deve passar para `Synced` e `Healthy` depois de o Argo
+ler o repositório e concluir a sincronização. A primeira sincronização inicia os
+workloads definidos nos manifestos.
+
+Para abrir a interface localmente, manter o seguinte comando a correr num
+terminal:
+
+```powershell
+kubectl port-forward -n argocd service/argocd-server 8080:443
+```
+
+Abrir <https://localhost:8080>.
+
+O certificado HTTPS de desenvolvimento é autoassinado. Os manifests das aplicações usam tags locais `k8s-local` até o workflow GHCR atualizar os deployments.
+
 | Elemento | Gateway | Catalog | Order | Notification |
 |---|---|---|---|---|
 | Deployment / Service | `api-gateway` | `catalog` | `order` | `notification` |
