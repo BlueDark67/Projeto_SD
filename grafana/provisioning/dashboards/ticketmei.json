@@ -127,7 +127,7 @@
       },
       "targets": [
         {"editorMode": "code", "expr": "histogram_quantile(0.95, sum by (le) (rate(notification_processing_duration_seconds_bucket[5m])))", "legendFormat": "p95", "range": true, "refId": "A"},
-        {"editorMode": "code", "expr": "rate(notification_processing_duration_seconds_sum[5m]) / clamp_min(rate(notification_processing_duration_seconds_count[5m]), 1e-9)", "legendFormat": "Média", "range": true, "refId": "B"}
+        {"editorMode": "code", "expr": "sum(rate(notification_processing_duration_seconds_sum[5m])) / clamp_min(sum(rate(notification_processing_duration_seconds_count[5m])), 1e-9)", "legendFormat": "Média", "range": true, "refId": "B"}
       ],
       "title": "Duração do processamento das notificações",
       "type": "timeseries"
