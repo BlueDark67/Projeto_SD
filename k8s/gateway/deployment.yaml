@@ -19,7 +19,7 @@ spec:
     spec:
       containers:
         - name: api-gateway
-          image: ghcr.io/bluedark67/ticketmei-gateway:sha-ab4884aa44b90f4e440502e0bb97dafe6a947394
+          image: ghcr.io/bluedark67/ticketmei-gateway:sha-d7a64f345e96744db2bbb15ea47ad69147033787
           imagePullPolicy: IfNotPresent
           ports:
             - name: http
