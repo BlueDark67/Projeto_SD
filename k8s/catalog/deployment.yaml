@@ -19,7 +19,7 @@ spec:
     spec:
       containers:
         - name: catalog
-          image: ticketmei-catalog:k8s-local
+          image: ghcr.io/bluedark67/ticketmei-catalog:sha-ab4884aa44b90f4e440502e0bb97dafe6a947394
           imagePullPolicy: IfNotPresent
           ports:
             - name: http

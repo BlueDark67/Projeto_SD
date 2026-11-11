@@ -19,7 +19,7 @@ spec:
     spec:
       containers:
         - name: notification
-          image: ticketmei-notification:k8s-local
+          image: ghcr.io/bluedark67/ticketmei-notification:sha-ab4884aa44b90f4e440502e0bb97dafe6a947394
           imagePullPolicy: IfNotPresent
           ports:
             - name: http
