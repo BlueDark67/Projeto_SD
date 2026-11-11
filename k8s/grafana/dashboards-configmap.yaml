@@ -544,8 +544,8 @@ data:
     \"single\", \"sort\": \"none\"}\r\n      },\r\n      \"targets\": [\r\n        {\"editorMode\":
     \"code\", \"expr\": \"histogram_quantile(0.95, sum by (le) (rate(notification_processing_duration_seconds_bucket[5m])))\",
     \"legendFormat\": \"p95\", \"range\": true, \"refId\": \"A\"},\r\n        {\"editorMode\":
-    \"code\", \"expr\": \"rate(notification_processing_duration_seconds_sum[5m]) /
-    clamp_min(rate(notification_processing_duration_seconds_count[5m]), 1e-9)\", \"legendFormat\":
+    \"code\", \"expr\": \"sum(rate(notification_processing_duration_seconds_sum[5m])) /
+    clamp_min(sum(rate(notification_processing_duration_seconds_count[5m])), 1e-9)\",\"legendFormat\":
     \"Média\", \"range\": true, \"refId\": \"B\"}\r\n      ],\r\n      \"title\":
     \"Duração do processamento das notificações\",\r\n      \"type\": \"timeseries\"\r\n
     \   },\r\n    {\r\n      \"datasource\": {\"type\": \"prometheus\", \"uid\": \"prometheus\"},\r\n
