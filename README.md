@@ -443,13 +443,13 @@ O script [k6/load-test.js](./k6/load-test.js) corre no CI e pode ser executado l
 docker compose --profile testing run --rm k6
 ```
 
-Os cenários correm em sequência (cerca de 8 minutos no total), para que a carga de um não afete as medições do seguinte:
+Os cenários correm em sequência (cerca de 5 min 45 s no total, abaixo do limite de 7 minutos definido para a demonstração), para que a carga de um não afete as medições do seguinte:
 
 | Cenário | Endpoint | Início | Carga | Thresholds |
 |---|---|---|---|---|
-| `events` | `GET /events` | 0 s | Rampa até 50 VUs, 5 min 30 s | p95 < 10 s; mais de 99% de checks |
-| `orders` | `POST /orders` | 6 min | 1 VU, uma compra a cada 15 s, durante 1 min 45 s | p95 < 2 s; `202`, `PENDING`, `order_id` e valores devolvidos |
-| `rate_limit` | `POST /orders` | 8 min | 6 pedidos em paralelo | Pelo menos um `429`; todas as respostas `422` ou `429` |
+| `events` | `GET /events` | 0 s | Rampa até 50 VUs, 4 min (2 min a subir, 1 min 30 s estável, 30 s a descer) | p95 < 10 s; mais de 99% de checks |
+| `orders` | `POST /orders` | 4 min 30 s | 1 VU, uma compra a cada 15 s, durante 1 min (4 compras) | p95 < 2 s; `202`, `PENDING`, `order_id` e valores devolvidos |
+| `rate_limit` | `POST /orders` | 5 min 40 s | 6 pedidos em paralelo | Pelo menos um `429`; todas as respostas `422` ou `429` |
 
 O cenário `rate_limit` usa pedidos inválidos (`quantity: 0`). Os pedidos dentro do limite são rejeitados pelo Order com `422`, e o excedente pelo Gateway com `429`. Assim, o teste não cria compras.
 
@@ -506,7 +506,7 @@ O enunciado permite a utilização de ferramentas de IA, desde que identificadas
 |---|---|
 | OpenAI Codex | Apoio ao desenvolvimento e à validação do Catalog e do Notification, e aos respetivos manifestos Kubernetes e à documentação |
 | GitHub Copilot | Coautor dos commits automáticos de atualização das imagens em `k8s/` |
-| Claude Code | Análise da conformidade com o enunciado, importação do dashboard RabbitMQ-Overview e documentação |
+| Claude Code | Análise da conformidade com o enunciado, importação do dashboard RabbitMQ-Overview, desenvolcimento dos testes k6 e documentação |
 
 ## Autores
 
