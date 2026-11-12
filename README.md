@@ -249,6 +249,31 @@ Para confirmar o rate limiter (o sexto pedido no mesmo minuto recebe `429`):
 
 As startup, readiness e liveness probes usam `/metrics`. Com duas réplicas, o Gateway partilha os contadores do rate limiter através do Redis.
 
+### Terminar a execução
+
+Termine os `kubectl port-forward` ativos.
+
+Com Argo CD ativo, o `selfHeal` repõe os dados a partir do Git em poucos segundos. Por isso, o primeiro passo em qualquer das opções é remover a Application. Isto não apaga os workloads, só deixa o Argo CD de os gerir (a Application não tem o finalizer de cascade):
+
+```powershell
+kubectl delete application ticketmei -n argocd
+```
+
+**Pausar (mantém os dados).** Pára todos os pods, mas preserva os PVCs (compras, mensagens do RabbitMQ, métricas do Prometheus e estado do Grafana) e os Secrets:
+
+```powershell
+kubectl scale deployment --all --replicas=0 -n ticketmei
+kubectl scale statefulset --all --replicas=0 -n ticketmei
+kubectl get pods -n ticketmei
+```
+
+Para retomar, registe a Application outra vez. O Argo CD sincroniza a partir do Git e repõe as réplicas definidas nos manifestos:
+
+```powershell
+kubectl apply -f argocd/application.yaml
+kubectl get applications -n argocd -w
+```
+
 ## CI/CD
 
 O workflow [ci.yml](./.github/workflows/ci.yml) corre em cada `push`, `pull_request`.
