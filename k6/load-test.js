@@ -9,22 +9,23 @@ export const options = {
       executor: 'ramping-vus',
       exec: 'events',
       stages: [
-        { duration: '3m', target: 50 }, // Ramp-up to 50 Virtual Users over 3 minutes
-        { duration: '2m', target: 50 }, // Sustain 50 Virtual Users for 2 minutes
+        { duration: '2m', target: 50 },  // Ramp-up to 50 Virtual Users over 2 minutes
+        { duration: '1m30s', target: 50 }, // Sustain 50 Virtual Users for 1m30s
         { duration: '30s', target: 0 },  // Scale down
       ],
     },
+    // Duracao total do teste: cerca de 5m45s (limite de 7 minutos para a demonstracao).
     orders: {
       executor: 'constant-vus',
       exec: 'orders',
-      startTime: '6m', // 5m30s do cenario events + 30s de gracefulRampDown
+      startTime: '4m30s', // 4m do cenario events + 30s de gracefulRampDown
       vus: 1,
-      duration: '1m45s',
+      duration: '1m', // 4 compras (0 s, 15 s, 30 s, 45 s), abaixo do limite de 5 por janela
     },
     rate_limit: {
       executor: 'shared-iterations',
       exec: 'rateLimit',
-      startTime: '8m',
+      startTime: '5m40s', // depois de a janela de 60 s aberta pela 1.a compra (4m30s) expirar
       vus: 1,
       iterations: 1,
       maxDuration: '10s',

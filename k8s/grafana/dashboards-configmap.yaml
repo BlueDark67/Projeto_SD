@@ -1,461 +1,144 @@
 apiVersion: v1
 data:
-  ticketmei-kubernetes.json: |
-    {
-      "annotations": {
-        "list": []
-      },
-      "editable": true,
-      "graphTooltip": 1,
-      "id": null,
-      "uid": "ticketmei-k8s",
-      "title": "TicketMEI Kubernetes",
-      "tags": [
-        "ticketmei",
-        "kubernetes"
-      ],
-      "timezone": "browser",
-      "refresh": "5s",
-      "time": {
-        "from": "now-1h",
-        "to": "now"
-      },
-      "schemaVersion": 39,
-      "version": 1,
-      "templating": {
-        "list": []
-      },
-      "panels": [
-        {
-          "type": "row",
-          "title": "Recolha de métricas",
-          "id": 1,
-          "collapsed": false,
-          "panels": [],
-          "gridPos": {
-            "h": 1,
-            "w": 24,
-            "x": 0,
-            "y": 0
-          }
-        },
-        {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
-          "id": 2,
-          "title": "Estado dos targets do Prometheus",
-          "type": "stat",
-          "gridPos": {
-            "h": 4,
-            "w": 24,
-            "x": 0,
-            "y": 1
-          },
-          "fieldConfig": {
-            "defaults": {
-              "mappings": [
-                {
-                  "type": "value",
-                  "options": {
-                    "0": {
-                      "text": "DOWN",
-                      "color": "red"
-                    },
-                    "1": {
-                      "text": "UP",
-                      "color": "green"
-                    }
-                  }
-                }
-              ],
-              "thresholds": {
-                "mode": "absolute",
-                "steps": [
-                  {
-                    "color": "red",
-                    "value": null
-                  },
-                  {
-                    "color": "green",
-                    "value": 1
-                  }
-                ]
-              },
-              "unit": "none"
-            },
-            "overrides": []
-          },
-          "options": {
-            "colorMode": "background",
-            "graphMode": "none",
-            "justifyMode": "center",
-            "orientation": "auto",
-            "textMode": "value_and_name",
-            "reduceOptions": {
-              "calcs": [
-                "lastNotNull"
-              ],
-              "fields": "",
-              "values": false
-            }
-          },
-          "targets": [
-            {
-              "datasource": {
-                "type": "prometheus",
-                "uid": "prometheus"
-              },
-              "expr": "min by (job) (up)",
-              "legendFormat": "{{job}}",
-              "refId": "A",
-              "instant": true
-            }
-          ]
-        },
-        {
-          "type": "row",
-          "title": "Recursos por pod (cAdvisor)",
-          "id": 3,
-          "collapsed": false,
-          "panels": [],
-          "gridPos": {
-            "h": 1,
-            "w": 24,
-            "x": 0,
-            "y": 5
-          }
-        },
-        {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
-          "id": 4,
-          "title": "CPU por pod (cores)",
-          "type": "timeseries",
-          "gridPos": {
-            "h": 8,
-            "w": 12,
-            "x": 0,
-            "y": 6
-          },
-          "fieldConfig": {
-            "defaults": {
-              "unit": "short"
-            },
-            "overrides": []
-          },
-          "options": {
-            "legend": {
-              "displayMode": "list",
-              "placement": "bottom",
-              "showLegend": true
-            },
-            "tooltip": {
-              "mode": "multi",
-              "sort": "desc"
-            }
-          },
-          "targets": [
-            {
-              "datasource": {
-                "type": "prometheus",
-                "uid": "prometheus"
-              },
-              "expr": "sum by (pod) (rate(container_cpu_usage_seconds_total{namespace=\"ticketmei\"}[1m]))",
-              "legendFormat": "{{pod}}",
-              "refId": "A"
-            }
-          ]
-        },
-        {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
-          "id": 5,
-          "title": "Memória por pod (working set)",
-          "type": "timeseries",
-          "gridPos": {
-            "h": 8,
-            "w": 12,
-            "x": 12,
-            "y": 6
-          },
-          "fieldConfig": {
-            "defaults": {
-              "unit": "bytes"
-            },
-            "overrides": []
-          },
-          "options": {
-            "legend": {
-              "displayMode": "list",
-              "placement": "bottom",
-              "showLegend": true
-            },
-            "tooltip": {
-              "mode": "multi",
-              "sort": "desc"
-            }
-          },
-          "targets": [
-            {
-              "datasource": {
-                "type": "prometheus",
-                "uid": "prometheus"
-              },
-              "expr": "sum by (pod) (container_memory_working_set_bytes{namespace=\"ticketmei\"})",
-              "legendFormat": "{{pod}}",
-              "refId": "A"
-            }
-          ]
-        },
-        {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
-          "id": 6,
-          "title": "Memória usada face ao limite",
-          "type": "timeseries",
-          "gridPos": {
-            "h": 8,
-            "w": 12,
-            "x": 0,
-            "y": 14
-          },
-          "fieldConfig": {
-            "defaults": {
-              "unit": "percentunit",
-              "max": 1,
-              "min": 0
-            },
-            "overrides": []
-          },
-          "options": {
-            "legend": {
-              "displayMode": "list",
-              "placement": "bottom",
-              "showLegend": true
-            },
-            "tooltip": {
-              "mode": "multi",
-              "sort": "desc"
-            }
-          },
-          "targets": [
-            {
-              "datasource": {
-                "type": "prometheus",
-                "uid": "prometheus"
-              },
-              "expr": "sum by (pod) (container_memory_working_set_bytes{namespace=\"ticketmei\"}) / sum by (pod) (container_spec_memory_limit_bytes{namespace=\"ticketmei\"} > 0)",
-              "legendFormat": "{{pod}}",
-              "refId": "A"
-            }
-          ]
-        },
-        {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
-          "id": 7,
-          "title": "CPU throttling (períodos limitados)",
-          "type": "timeseries",
-          "gridPos": {
-            "h": 8,
-            "w": 12,
-            "x": 12,
-            "y": 14
-          },
-          "fieldConfig": {
-            "defaults": {
-              "unit": "percentunit",
-              "max": 1,
-              "min": 0
-            },
-            "overrides": []
-          },
-          "options": {
-            "legend": {
-              "displayMode": "list",
-              "placement": "bottom",
-              "showLegend": true
-            },
-            "tooltip": {
-              "mode": "multi",
-              "sort": "desc"
-            }
-          },
-          "targets": [
-            {
-              "datasource": {
-                "type": "prometheus",
-                "uid": "prometheus"
-              },
-              "expr": "sum by (pod) (rate(container_cpu_cfs_throttled_periods_total{namespace=\"ticketmei\"}[1m])) / sum by (pod) (rate(container_cpu_cfs_periods_total{namespace=\"ticketmei\"}[1m]))",
-              "legendFormat": "{{pod}}",
-              "refId": "A"
-            }
-          ]
-        },
-        {
-          "type": "row",
-          "title": "Redis (rate limiter)",
-          "id": 8,
-          "collapsed": false,
-          "panels": [],
-          "gridPos": {
-            "h": 1,
-            "w": 24,
-            "x": 0,
-            "y": 22
-          }
-        },
-        {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
-          "id": 9,
-          "title": "Comandos por segundo",
-          "type": "timeseries",
-          "gridPos": {
-            "h": 8,
-            "w": 8,
-            "x": 0,
-            "y": 23
-          },
-          "fieldConfig": {
-            "defaults": {
-              "unit": "ops"
-            },
-            "overrides": []
-          },
-          "options": {
-            "legend": {
-              "displayMode": "list",
-              "placement": "bottom",
-              "showLegend": true
-            },
-            "tooltip": {
-              "mode": "multi",
-              "sort": "desc"
-            }
-          },
-          "targets": [
-            {
-              "datasource": {
-                "type": "prometheus",
-                "uid": "prometheus"
-              },
-              "expr": "sum(rate(redis_commands_processed_total[1m]))",
-              "legendFormat": "comandos/s",
-              "refId": "A"
-            }
-          ]
-        },
-        {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
-          "id": 10,
-          "title": "Clientes ligados e chaves",
-          "type": "timeseries",
-          "gridPos": {
-            "h": 8,
-            "w": 8,
-            "x": 8,
-            "y": 23
-          },
-          "fieldConfig": {
-            "defaults": {
-              "unit": "short"
-            },
-            "overrides": []
-          },
-          "options": {
-            "legend": {
-              "displayMode": "list",
-              "placement": "bottom",
-              "showLegend": true
-            },
-            "tooltip": {
-              "mode": "multi",
-              "sort": "desc"
-            }
-          },
-          "targets": [
-            {
-              "datasource": {
-                "type": "prometheus",
-                "uid": "prometheus"
-              },
-              "expr": "sum(redis_connected_clients)",
-              "legendFormat": "clientes",
-              "refId": "A"
-            },
-            {
-              "datasource": {
-                "type": "prometheus",
-                "uid": "prometheus"
-              },
-              "expr": "sum(redis_db_keys) or vector(0)",
-              "legendFormat": "chaves",
-              "refId": "B"
-            }
-          ]
-        },
-        {
-          "datasource": {
-            "type": "prometheus",
-            "uid": "prometheus"
-          },
-          "id": 11,
-          "title": "Memória do Redis",
-          "type": "timeseries",
-          "gridPos": {
-            "h": 8,
-            "w": 8,
-            "x": 16,
-            "y": 23
-          },
-          "fieldConfig": {
-            "defaults": {
-              "unit": "bytes"
-            },
-            "overrides": []
-          },
-          "options": {
-            "legend": {
-              "displayMode": "list",
-              "placement": "bottom",
-              "showLegend": true
-            },
-            "tooltip": {
-              "mode": "multi",
-              "sort": "desc"
-            }
-          },
-          "targets": [
-            {
-              "datasource": {
-                "type": "prometheus",
-                "uid": "prometheus"
-              },
-              "expr": "sum(redis_memory_used_bytes)",
-              "legendFormat": "usada",
-              "refId": "A"
-            }
-          ]
-        }
-      ]
-    }
+  ticketmei-kubernetes.json: "{\r\n  \"annotations\": {\r\n    \"list\": []\r\n  },\r\n
+    \ \"editable\": true,\r\n  \"graphTooltip\": 1,\r\n  \"id\": null,\r\n  \"uid\":
+    \"ticketmei-k8s\",\r\n  \"title\": \"TicketMEI Kubernetes\",\r\n  \"tags\": [\r\n
+    \   \"ticketmei\",\r\n    \"kubernetes\"\r\n  ],\r\n  \"timezone\": \"browser\",\r\n
+    \ \"refresh\": \"5s\",\r\n  \"time\": {\r\n    \"from\": \"now-1h\",\r\n    \"to\":
+    \"now\"\r\n  },\r\n  \"schemaVersion\": 39,\r\n  \"version\": 1,\r\n  \"templating\":
+    {\r\n    \"list\": []\r\n  },\r\n  \"panels\": [\r\n    {\r\n      \"type\": \"row\",\r\n
+    \     \"title\": \"Recolha de m├®tricas\",\r\n      \"id\": 1,\r\n      \"collapsed\":
+    false,\r\n      \"panels\": [],\r\n      \"gridPos\": {\r\n        \"h\": 1,\r\n
+    \       \"w\": 24,\r\n        \"x\": 0,\r\n        \"y\": 0\r\n      }\r\n    },\r\n
+    \   {\r\n      \"datasource\": {\r\n        \"type\": \"prometheus\",\r\n        \"uid\":
+    \"prometheus\"\r\n      },\r\n      \"id\": 2,\r\n      \"title\": \"Estado dos
+    targets do Prometheus\",\r\n      \"type\": \"stat\",\r\n      \"gridPos\": {\r\n
+    \       \"h\": 4,\r\n        \"w\": 24,\r\n        \"x\": 0,\r\n        \"y\":
+    1\r\n      },\r\n      \"fieldConfig\": {\r\n        \"defaults\": {\r\n          \"mappings\":
+    [\r\n            {\r\n              \"type\": \"value\",\r\n              \"options\":
+    {\r\n                \"0\": {\r\n                  \"text\": \"DOWN\",\r\n                  \"color\":
+    \"red\"\r\n                },\r\n                \"1\": {\r\n                  \"text\":
+    \"UP\",\r\n                  \"color\": \"green\"\r\n                }\r\n              }\r\n
+    \           }\r\n          ],\r\n          \"thresholds\": {\r\n            \"mode\":
+    \"absolute\",\r\n            \"steps\": [\r\n              {\r\n                \"color\":
+    \"red\",\r\n                \"value\": null\r\n              },\r\n              {\r\n
+    \               \"color\": \"green\",\r\n                \"value\": 1\r\n              }\r\n
+    \           ]\r\n          },\r\n          \"unit\": \"none\"\r\n        },\r\n
+    \       \"overrides\": []\r\n      },\r\n      \"options\": {\r\n        \"colorMode\":
+    \"background\",\r\n        \"graphMode\": \"none\",\r\n        \"justifyMode\":
+    \"center\",\r\n        \"orientation\": \"auto\",\r\n        \"textMode\": \"value_and_name\",\r\n
+    \       \"reduceOptions\": {\r\n          \"calcs\": [\r\n            \"lastNotNull\"\r\n
+    \         ],\r\n          \"fields\": \"\",\r\n          \"values\": false\r\n
+    \       }\r\n      },\r\n      \"targets\": [\r\n        {\r\n          \"datasource\":
+    {\r\n            \"type\": \"prometheus\",\r\n            \"uid\": \"prometheus\"\r\n
+    \         },\r\n          \"expr\": \"min by (job) (up)\",\r\n          \"legendFormat\":
+    \"{{job}}\",\r\n          \"refId\": \"A\",\r\n          \"instant\": true\r\n
+    \       }\r\n      ]\r\n    },\r\n    {\r\n      \"type\": \"row\",\r\n      \"title\":
+    \"Recursos por pod (cAdvisor)\",\r\n      \"id\": 3,\r\n      \"collapsed\": false,\r\n
+    \     \"panels\": [],\r\n      \"gridPos\": {\r\n        \"h\": 1,\r\n        \"w\":
+    24,\r\n        \"x\": 0,\r\n        \"y\": 5\r\n      }\r\n    },\r\n    {\r\n
+    \     \"datasource\": {\r\n        \"type\": \"prometheus\",\r\n        \"uid\":
+    \"prometheus\"\r\n      },\r\n      \"id\": 4,\r\n      \"title\": \"CPU por pod
+    (cores)\",\r\n      \"type\": \"timeseries\",\r\n      \"gridPos\": {\r\n        \"h\":
+    8,\r\n        \"w\": 12,\r\n        \"x\": 0,\r\n        \"y\": 6\r\n      },\r\n
+    \     \"fieldConfig\": {\r\n        \"defaults\": {\r\n          \"unit\": \"short\"\r\n
+    \       },\r\n        \"overrides\": []\r\n      },\r\n      \"options\": {\r\n
+    \       \"legend\": {\r\n          \"displayMode\": \"list\",\r\n          \"placement\":
+    \"bottom\",\r\n          \"showLegend\": true\r\n        },\r\n        \"tooltip\":
+    {\r\n          \"mode\": \"multi\",\r\n          \"sort\": \"desc\"\r\n        }\r\n
+    \     },\r\n      \"targets\": [\r\n        {\r\n          \"datasource\": {\r\n
+    \           \"type\": \"prometheus\",\r\n            \"uid\": \"prometheus\"\r\n
+    \         },\r\n          \"expr\": \"sum by (pod) (rate(container_cpu_usage_seconds_total{namespace=\\\"ticketmei\\\"}[1m]))\",\r\n
+    \         \"legendFormat\": \"{{pod}}\",\r\n          \"refId\": \"A\"\r\n        }\r\n
+    \     ]\r\n    },\r\n    {\r\n      \"datasource\": {\r\n        \"type\": \"prometheus\",\r\n
+    \       \"uid\": \"prometheus\"\r\n      },\r\n      \"id\": 5,\r\n      \"title\":
+    \"Mem├│ria por pod (working set)\",\r\n      \"type\": \"timeseries\",\r\n      \"gridPos\":
+    {\r\n        \"h\": 8,\r\n        \"w\": 12,\r\n        \"x\": 12,\r\n        \"y\":
+    6\r\n      },\r\n      \"fieldConfig\": {\r\n        \"defaults\": {\r\n          \"unit\":
+    \"bytes\"\r\n        },\r\n        \"overrides\": []\r\n      },\r\n      \"options\":
+    {\r\n        \"legend\": {\r\n          \"displayMode\": \"list\",\r\n          \"placement\":
+    \"bottom\",\r\n          \"showLegend\": true\r\n        },\r\n        \"tooltip\":
+    {\r\n          \"mode\": \"multi\",\r\n          \"sort\": \"desc\"\r\n        }\r\n
+    \     },\r\n      \"targets\": [\r\n        {\r\n          \"datasource\": {\r\n
+    \           \"type\": \"prometheus\",\r\n            \"uid\": \"prometheus\"\r\n
+    \         },\r\n          \"expr\": \"sum by (pod) (container_memory_working_set_bytes{namespace=\\\"ticketmei\\\"})\",\r\n
+    \         \"legendFormat\": \"{{pod}}\",\r\n          \"refId\": \"A\"\r\n        }\r\n
+    \     ]\r\n    },\r\n    {\r\n      \"datasource\": {\r\n        \"type\": \"prometheus\",\r\n
+    \       \"uid\": \"prometheus\"\r\n      },\r\n      \"id\": 6,\r\n      \"title\":
+    \"Mem├│ria usada face ao limite\",\r\n      \"type\": \"timeseries\",\r\n      \"gridPos\":
+    {\r\n        \"h\": 8,\r\n        \"w\": 12,\r\n        \"x\": 0,\r\n        \"y\":
+    14\r\n      },\r\n      \"fieldConfig\": {\r\n        \"defaults\": {\r\n          \"unit\":
+    \"percentunit\",\r\n          \"max\": 1,\r\n          \"min\": 0\r\n        },\r\n
+    \       \"overrides\": []\r\n      },\r\n      \"options\": {\r\n        \"legend\":
+    {\r\n          \"displayMode\": \"list\",\r\n          \"placement\": \"bottom\",\r\n
+    \         \"showLegend\": true\r\n        },\r\n        \"tooltip\": {\r\n          \"mode\":
+    \"multi\",\r\n          \"sort\": \"desc\"\r\n        }\r\n      },\r\n      \"targets\":
+    [\r\n        {\r\n          \"datasource\": {\r\n            \"type\": \"prometheus\",\r\n
+    \           \"uid\": \"prometheus\"\r\n          },\r\n          \"expr\": \"sum
+    by (pod) (container_memory_working_set_bytes{namespace=\\\"ticketmei\\\"}) / sum
+    by (pod) (container_spec_memory_limit_bytes{namespace=\\\"ticketmei\\\"} > 0)\",\r\n
+    \         \"legendFormat\": \"{{pod}}\",\r\n          \"refId\": \"A\"\r\n        }\r\n
+    \     ]\r\n    },\r\n    {\r\n      \"datasource\": {\r\n        \"type\": \"prometheus\",\r\n
+    \       \"uid\": \"prometheus\"\r\n      },\r\n      \"id\": 7,\r\n      \"title\":
+    \"CPU throttling (per├¡odos limitados)\",\r\n      \"type\": \"timeseries\",\r\n
+    \     \"gridPos\": {\r\n        \"h\": 8,\r\n        \"w\": 12,\r\n        \"x\":
+    12,\r\n        \"y\": 14\r\n      },\r\n      \"fieldConfig\": {\r\n        \"defaults\":
+    {\r\n          \"unit\": \"percentunit\",\r\n          \"max\": 1,\r\n          \"min\":
+    0\r\n        },\r\n        \"overrides\": []\r\n      },\r\n      \"options\":
+    {\r\n        \"legend\": {\r\n          \"displayMode\": \"list\",\r\n          \"placement\":
+    \"bottom\",\r\n          \"showLegend\": true\r\n        },\r\n        \"tooltip\":
+    {\r\n          \"mode\": \"multi\",\r\n          \"sort\": \"desc\"\r\n        }\r\n
+    \     },\r\n      \"targets\": [\r\n        {\r\n          \"datasource\": {\r\n
+    \           \"type\": \"prometheus\",\r\n            \"uid\": \"prometheus\"\r\n
+    \         },\r\n          \"expr\": \"sum by (pod) (rate(container_cpu_cfs_throttled_periods_total{namespace=\\\"ticketmei\\\"}[1m]))
+    / sum by (pod) (rate(container_cpu_cfs_periods_total{namespace=\\\"ticketmei\\\"}[1m]))\",\r\n
+    \         \"legendFormat\": \"{{pod}}\",\r\n          \"refId\": \"A\"\r\n        }\r\n
+    \     ]\r\n    },\r\n    {\r\n      \"type\": \"row\",\r\n      \"title\": \"Redis
+    (rate limiter)\",\r\n      \"id\": 8,\r\n      \"collapsed\": false,\r\n      \"panels\":
+    [],\r\n      \"gridPos\": {\r\n        \"h\": 1,\r\n        \"w\": 24,\r\n        \"x\":
+    0,\r\n        \"y\": 22\r\n      }\r\n    },\r\n    {\r\n      \"datasource\":
+    {\r\n        \"type\": \"prometheus\",\r\n        \"uid\": \"prometheus\"\r\n
+    \     },\r\n      \"id\": 9,\r\n      \"title\": \"Comandos por segundo\",\r\n
+    \     \"type\": \"timeseries\",\r\n      \"gridPos\": {\r\n        \"h\": 8,\r\n
+    \       \"w\": 8,\r\n        \"x\": 0,\r\n        \"y\": 23\r\n      },\r\n      \"fieldConfig\":
+    {\r\n        \"defaults\": {\r\n          \"unit\": \"ops\"\r\n        },\r\n
+    \       \"overrides\": []\r\n      },\r\n      \"options\": {\r\n        \"legend\":
+    {\r\n          \"displayMode\": \"list\",\r\n          \"placement\": \"bottom\",\r\n
+    \         \"showLegend\": true\r\n        },\r\n        \"tooltip\": {\r\n          \"mode\":
+    \"multi\",\r\n          \"sort\": \"desc\"\r\n        }\r\n      },\r\n      \"targets\":
+    [\r\n        {\r\n          \"datasource\": {\r\n            \"type\": \"prometheus\",\r\n
+    \           \"uid\": \"prometheus\"\r\n          },\r\n          \"expr\": \"sum(rate(redis_commands_processed_total[1m]))\",\r\n
+    \         \"legendFormat\": \"comandos/s\",\r\n          \"refId\": \"A\"\r\n
+    \       }\r\n      ]\r\n    },\r\n    {\r\n      \"datasource\": {\r\n        \"type\":
+    \"prometheus\",\r\n        \"uid\": \"prometheus\"\r\n      },\r\n      \"id\":
+    10,\r\n      \"title\": \"Clientes ligados e chaves\",\r\n      \"type\": \"timeseries\",\r\n
+    \     \"gridPos\": {\r\n        \"h\": 8,\r\n        \"w\": 8,\r\n        \"x\":
+    8,\r\n        \"y\": 23\r\n      },\r\n      \"fieldConfig\": {\r\n        \"defaults\":
+    {\r\n          \"unit\": \"short\"\r\n        },\r\n        \"overrides\": []\r\n
+    \     },\r\n      \"options\": {\r\n        \"legend\": {\r\n          \"displayMode\":
+    \"list\",\r\n          \"placement\": \"bottom\",\r\n          \"showLegend\":
+    true\r\n        },\r\n        \"tooltip\": {\r\n          \"mode\": \"multi\",\r\n
+    \         \"sort\": \"desc\"\r\n        }\r\n      },\r\n      \"targets\": [\r\n
+    \       {\r\n          \"datasource\": {\r\n            \"type\": \"prometheus\",\r\n
+    \           \"uid\": \"prometheus\"\r\n          },\r\n          \"expr\": \"sum(redis_connected_clients)\",\r\n
+    \         \"legendFormat\": \"clientes\",\r\n          \"refId\": \"A\"\r\n        },\r\n
+    \       {\r\n          \"datasource\": {\r\n            \"type\": \"prometheus\",\r\n
+    \           \"uid\": \"prometheus\"\r\n          },\r\n          \"expr\": \"sum(redis_db_keys)
+    or vector(0)\",\r\n          \"legendFormat\": \"chaves\",\r\n          \"refId\":
+    \"B\"\r\n        }\r\n      ]\r\n    },\r\n    {\r\n      \"datasource\": {\r\n
+    \       \"type\": \"prometheus\",\r\n        \"uid\": \"prometheus\"\r\n      },\r\n
+    \     \"id\": 11,\r\n      \"title\": \"Mem├│ria do Redis\",\r\n      \"type\":
+    \"timeseries\",\r\n      \"gridPos\": {\r\n        \"h\": 8,\r\n        \"w\":
+    8,\r\n        \"x\": 16,\r\n        \"y\": 23\r\n      },\r\n      \"fieldConfig\":
+    {\r\n        \"defaults\": {\r\n          \"unit\": \"bytes\"\r\n        },\r\n
+    \       \"overrides\": []\r\n      },\r\n      \"options\": {\r\n        \"legend\":
+    {\r\n          \"displayMode\": \"list\",\r\n          \"placement\": \"bottom\",\r\n
+    \         \"showLegend\": true\r\n        },\r\n        \"tooltip\": {\r\n          \"mode\":
+    \"multi\",\r\n          \"sort\": \"desc\"\r\n        }\r\n      },\r\n      \"targets\":
+    [\r\n        {\r\n          \"datasource\": {\r\n            \"type\": \"prometheus\",\r\n
+    \           \"uid\": \"prometheus\"\r\n          },\r\n          \"expr\": \"sum(redis_memory_used_bytes)\",\r\n
+    \         \"legendFormat\": \"usada\",\r\n          \"refId\": \"A\"\r\n        }\r\n
+    \     ]\r\n    }\r\n  ]\r\n}\r\n"
   ticketmei.json: "{\r\n  \"annotations\": {\r\n    \"list\": [\r\n      {\r\n        \"builtIn\":
     1,\r\n        \"datasource\": {\r\n          \"type\": \"grafana\",\r\n          \"uid\":
     \"-- Grafana --\"\r\n        },\r\n        \"enable\": true,\r\n        \"hide\":
@@ -487,7 +170,7 @@ data:
     \"legendFormat\": \"Catalog\", \"range\": true, \"refId\": \"B\"},\r\n        {\"editorMode\":
     \"code\", \"expr\": \"histogram_quantile(0.95, sum by (le) (rate(order_request_duration_seconds_bucket{endpoint!=\\\"/metrics\\\"}[5m])))\",
     \"legendFormat\": \"Order\", \"range\": true, \"refId\": \"C\"}\r\n      ],\r\n
-    \     \"title\": \"Latência p95\",\r\n      \"type\": \"timeseries\"\r\n    },\r\n
+    \     \"title\": \"Lat├¬ncia p95\",\r\n      \"type\": \"timeseries\"\r\n    },\r\n
     \   {\r\n      \"datasource\": {\"type\": \"prometheus\", \"uid\": \"prometheus\"},\r\n
     \     \"fieldConfig\": {\"defaults\": {\"unit\": \"s\"}, \"overrides\": []},\r\n
     \     \"gridPos\": {\"h\": 8, \"w\": 12, \"x\": 0, \"y\": 8},\r\n      \"id\":
@@ -500,7 +183,7 @@ data:
     \"legendFormat\": \"Catalog\", \"range\": true, \"refId\": \"B\"},\r\n        {\"editorMode\":
     \"code\", \"expr\": \"histogram_quantile(0.99, sum by (le) (rate(order_request_duration_seconds_bucket{endpoint!=\\\"/metrics\\\"}[5m])))\",
     \"legendFormat\": \"Order\", \"range\": true, \"refId\": \"C\"}\r\n      ],\r\n
-    \     \"title\": \"Latência p99\",\r\n      \"type\": \"timeseries\"\r\n    },\r\n
+    \     \"title\": \"Lat├¬ncia p99\",\r\n      \"type\": \"timeseries\"\r\n    },\r\n
     \   {\r\n      \"datasource\": {\"type\": \"prometheus\", \"uid\": \"prometheus\"},\r\n
     \     \"fieldConfig\": {\"defaults\": {\"unit\": \"percentunit\"}, \"overrides\":
     []},\r\n      \"gridPos\": {\"h\": 8, \"w\": 12, \"x\": 12, \"y\": 8},\r\n      \"id\":
@@ -525,7 +208,7 @@ data:
     \"single\", \"sort\": \"none\"}\r\n      },\r\n      \"targets\": [\r\n        {\"editorMode\":
     \"code\", \"expr\": \"sum by (status) (increase(orders_initiated_total[5m]))\",
     \"legendFormat\": \"{{status}}\", \"range\": true, \"refId\": \"A\"}\r\n      ],\r\n
-    \     \"title\": \"Compras iniciadas por estado (últimos 5 min)\",\r\n      \"type\":
+    \     \"title\": \"Compras iniciadas por estado (├║ltimos 5 min)\",\r\n      \"type\":
     \"timeseries\"\r\n    },\r\n    {\r\n      \"datasource\": {\"type\": \"prometheus\",
     \"uid\": \"prometheus\"},\r\n      \"fieldConfig\": {\"defaults\": {\"unit\":
     \"short\"}, \"overrides\": []},\r\n      \"gridPos\": {\"h\": 8, \"w\": 12, \"x\":
@@ -534,8 +217,8 @@ data:
     \       \"tooltip\": {\"mode\": \"single\", \"sort\": \"none\"}\r\n      },\r\n
     \     \"targets\": [\r\n        {\"editorMode\": \"code\", \"expr\": \"sum by
     (status) (increase(notifications_processed_total[5m]))\", \"legendFormat\": \"{{status}}\",
-    \"range\": true, \"refId\": \"A\"}\r\n      ],\r\n      \"title\": \"Notificações
-    processadas por estado (últimos 5 min)\",\r\n      \"type\": \"timeseries\"\r\n
+    \"range\": true, \"refId\": \"A\"}\r\n      ],\r\n      \"title\": \"Notifica├º├Áes
+    processadas por estado (├║ltimos 5 min)\",\r\n      \"type\": \"timeseries\"\r\n
     \   },\r\n    {\r\n      \"datasource\": {\"type\": \"prometheus\", \"uid\": \"prometheus\"},\r\n
     \     \"fieldConfig\": {\"defaults\": {\"unit\": \"s\"}, \"overrides\": []},\r\n
     \     \"gridPos\": {\"h\": 8, \"w\": 12, \"x\": 0, \"y\": 24},\r\n      \"id\":
@@ -544,22 +227,22 @@ data:
     \"single\", \"sort\": \"none\"}\r\n      },\r\n      \"targets\": [\r\n        {\"editorMode\":
     \"code\", \"expr\": \"histogram_quantile(0.95, sum by (le) (rate(notification_processing_duration_seconds_bucket[5m])))\",
     \"legendFormat\": \"p95\", \"range\": true, \"refId\": \"A\"},\r\n        {\"editorMode\":
-    \"code\", \"expr\": \"sum(rate(notification_processing_duration_seconds_sum[5m])) /
-    clamp_min(sum(rate(notification_processing_duration_seconds_count[5m])), 1e-9)\",\"legendFormat\":
-    \"Média\", \"range\": true, \"refId\": \"B\"}\r\n      ],\r\n      \"title\":
-    \"Duração do processamento das notificações\",\r\n      \"type\": \"timeseries\"\r\n
-    \   },\r\n    {\r\n      \"datasource\": {\"type\": \"prometheus\", \"uid\": \"prometheus\"},\r\n
-    \     \"fieldConfig\": {\"defaults\": {\"unit\": \"short\"}, \"overrides\": []},\r\n
-    \     \"gridPos\": {\"h\": 8, \"w\": 12, \"x\": 12, \"y\": 24},\r\n      \"id\":
-    8,\r\n      \"options\": {\r\n        \"legend\": {\"displayMode\": \"list\",
-    \"placement\": \"bottom\", \"showLegend\": true},\r\n        \"tooltip\": {\"mode\":
-    \"single\", \"sort\": \"none\"}\r\n      },\r\n      \"targets\": [\r\n        {\"editorMode\":
-    \"code\", \"expr\": \"rabbitmq_detailed_queue_messages{queue=\\\"order_created\\\",vhost=\\\"/\\\"}\",
+    \"code\", \"expr\": \"sum(rate(notification_processing_duration_seconds_sum[5m]))
+    / clamp_min(sum(rate(notification_processing_duration_seconds_count[5m])), 1e-9)\",
+    \"legendFormat\": \"M├®dia\", \"range\": true, \"refId\": \"B\"}\r\n      ],\r\n
+    \     \"title\": \"Dura├º├úo do processamento das notifica├º├Áes\",\r\n      \"type\":
+    \"timeseries\"\r\n    },\r\n    {\r\n      \"datasource\": {\"type\": \"prometheus\",
+    \"uid\": \"prometheus\"},\r\n      \"fieldConfig\": {\"defaults\": {\"unit\":
+    \"short\"}, \"overrides\": []},\r\n      \"gridPos\": {\"h\": 8, \"w\": 12, \"x\":
+    12, \"y\": 24},\r\n      \"id\": 8,\r\n      \"options\": {\r\n        \"legend\":
+    {\"displayMode\": \"list\", \"placement\": \"bottom\", \"showLegend\": true},\r\n
+    \       \"tooltip\": {\"mode\": \"single\", \"sort\": \"none\"}\r\n      },\r\n
+    \     \"targets\": [\r\n        {\"editorMode\": \"code\", \"expr\": \"rabbitmq_detailed_queue_messages{queue=\\\"order_created\\\",vhost=\\\"/\\\"}\",
     \"legendFormat\": \"Total na fila\", \"range\": true, \"refId\": \"A\"},\r\n        {\"editorMode\":
     \"code\", \"expr\": \"rabbitmq_detailed_queue_messages_ready{queue=\\\"order_created\\\",vhost=\\\"/\\\"}\",
     \"legendFormat\": \"Prontas\", \"range\": true, \"refId\": \"B\"},\r\n        {\"editorMode\":
     \"code\", \"expr\": \"rabbitmq_detailed_queue_messages_unacked{queue=\\\"order_created\\\",vhost=\\\"/\\\"}\",
-    \"legendFormat\": \"Não confirmadas\", \"range\": true, \"refId\": \"C\"}\r\n
+    \"legendFormat\": \"N├úo confirmadas\", \"range\": true, \"refId\": \"C\"}\r\n
     \     ],\r\n      \"title\": \"Mensagens na fila order_created\",\r\n      \"type\":
     \"timeseries\"\r\n    }\r\n  ],\r\n  \"refresh\": \"5s\",\r\n  \"schemaVersion\":
     39,\r\n  \"tags\": [\"ticketmei\", \"phase-2\"],\r\n  \"time\": {\"from\": \"now-1h\",
