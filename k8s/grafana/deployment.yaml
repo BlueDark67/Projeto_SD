@@ -77,13 +77,20 @@ spec:
               - key: dashboard.yml
                 path: dashboard.yml
         - name: dashboards
-          configMap:
-            name: grafana-dashboards
-            items:
-              - key: ticketmei.json
-                path: ticketmei.json
-              - key: ticketmei-kubernetes.json
-                path: ticketmei-kubernetes.json
+          projected:
+            sources:
+              - configMap:
+                  name: grafana-dashboards
+                  items:
+                    - key: ticketmei.json
+                      path: ticketmei.json
+                    - key: ticketmei-kubernetes.json
+                      path: ticketmei-kubernetes.json
+              - configMap:
+                  name: grafana-dashboard-rabbitmq
+                  items:
+                    - key: rabbitmq-overview.json
+                      path: rabbitmq-overview.json
         - name: data
           persistentVolumeClaim:
             claimName: grafana-data
