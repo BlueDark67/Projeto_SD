@@ -72,7 +72,7 @@ async def collect_metrics(request: Request, call_next):
 
 @app.get("/")
 def home():
-    return {"message": "TicketMEI API Gateway is running"}
+    return {"message": "TicketMEI API Gateway is running, test"}
 
 
 @app.get("/metrics")
