@@ -447,6 +447,9 @@ O Argo CD ignora ficheiros `*.json` em `k8s/`, por isso os dashboards estão inc
 | `grafana-dashboard-rabbitmq` | `k8s/grafana/rabbitmq-dashboard-configmap.yaml` | `grafana/provisioning/dashboards/rabbitmq-overview.json` |
 
 ```powershell
+# Obrigatório no PowerShell 5.1: sem isto, os acentos dos dashboards ficam corrompidos
+[Console]::OutputEncoding = [Text.Encoding]::UTF8
+
 # grafana-dashboards
 $manifest = kubectl create configmap grafana-dashboards -n ticketmei `
     --from-file=ticketmei.json=grafana/provisioning/dashboards/ticketmei.json `
@@ -468,29 +471,51 @@ O script [k6/load-test.js](./k6/load-test.js) corre no CI e pode ser executado l
 docker compose --profile testing run --rm k6
 ```
 
-Os cenários correm em sequência (cerca de 5 min 45 s no total, abaixo do limite de 7 minutos definido para a demonstração), para que a carga de um não afete as medições do seguinte:
+Os cenários correm em sequência (cerca de 6 min 30 s no total, abaixo do limite de 7 minutos definido para a demonstração), para que a carga de um não afete as medições do seguinte:
 
 | Cenário | Endpoint | Início | Carga | Thresholds |
 |---|---|---|---|---|
 | `events` | `GET /events` | 0 s | Rampa até 50 VUs, 4 min (2 min a subir, 1 min 30 s estável, 30 s a descer) | p95 < 10 s; mais de 99% de checks |
 | `orders` | `POST /orders` | 4 min 30 s | 1 VU, uma compra a cada 15 s, durante 1 min (4 compras) | p95 < 2 s; `202`, `PENDING`, `order_id` e valores devolvidos |
 | `rate_limit` | `POST /orders` | 5 min 40 s | 6 pedidos em paralelo | Pelo menos um `429`; todas as respostas `422` ou `429` |
+| `queue_burst` | `POST /orders` **direto no Order** | 5 min 55 s | 20 compras/s durante 30 s (600 compras) | Mais de 95% de respostas `202` |
 
 O cenário `rate_limit` usa pedidos inválidos (`quantity: 0`). Os pedidos dentro do limite são rejeitados pelo Order com `422`, e o excedente pelo Gateway com `429`. Assim, o teste não cria compras.
 
-Para correr o k6 contra o cluster, defina `BASE_URL`:
+O cenário `queue_burst` serve para demonstrar o painel **Mensagens na fila order_created**. Em funcionamento normal a fila está sempre perto de 0: o Notification processa cerca de 10 mensagens/s (100 ms cada) e o rate limiter só deixa passar 5 compras por minuto pelo Gateway. Por isso, este cenário envia as compras diretamente ao Order, a cerca de 20/s. A fila sobe durante os 30 s da rajada e esvazia cerca de 30 s depois. O cenário só corre quando `ORDER_URL` está definido; o serviço `k6` do Compose define `ORDER_URL=http://order:8002`.
+
+Para correr o k6 contra o cluster, defina `BASE_URL`. Para incluir o `queue_burst`, abra primeiro um port-forward para o Order num terminal à parte (o `--address 0.0.0.0` permite ao contentor do k6 alcançá-lo) e defina também `ORDER_URL`:
+
+```powershell
+kubectl port-forward --address 0.0.0.0 -n ticketmei svc/order 8002:8002
+```
 
 PowerShell:
 
 ```powershell
-Get-Content k6/load-test.js | docker run --rm -i -e BASE_URL=http://host.docker.internal:30080 grafana/k6:0.54.0 run -
+Get-Content k6/load-test.js | docker run --rm -i -e BASE_URL=http://host.docker.internal:30080 -e ORDER_URL=http://host.docker.internal:8002 grafana/k6:0.54.0 run -
 ```
 
 Bash:
 
 ```bash
-docker run --rm -i -e BASE_URL=http://host.docker.internal:30080 grafana/k6:0.54.0 run - < k6/load-test.js
+docker run --rm -i -e BASE_URL=http://host.docker.internal:30080 -e ORDER_URL=http://host.docker.internal:8002 grafana/k6:0.54.0 run - < k6/load-test.js
 ```
+
+Sem `ORDER_URL` (e sem o port-forward), os outros três cenários correm normalmente e o `queue_burst` é ignorado.
+
+#### Erros propositados (painel "Taxa de erros HTTP")
+
+Para que o painel **Taxa de erros HTTP (4xx + 5xx)** mostre valores durante o teste, cada cenário injeta erros 4xx controlados:
+
+| Cenário | Erro propositado | Resposta | Linha do painel afetada |
+|---|---|---|---|
+| `events` | 5% dos pedidos pedem `GET /events/999999` (evento inexistente) | `404` | API Gateway e Catalog |
+| `orders` | O cliente consulta o estado da compra 1×/s durante os 15 s de espera (60 consultas no total); 1 em cada 20 pede `GET /orders/00000000-…` (compra inexistente). Cerca de 5% dos pedidos ao Order. As consultas não passam pelo rate limiter | `404` | API Gateway e Order |
+| `rate_limit` | Já existente: pedidos inválidos e excesso de pedidos | `422` e `429` | API Gateway e Order |
+| `queue_burst` | 5% das compras pedem 99 bilhetes | `422` | Order |
+
+Estes pedidos usam a tag `type: error` e o k6 trata o código esperado como sucesso, por isso não contam para `http_req_failed` nem fazem falhar os thresholds. A fração é definida por `ERROR_RATIO` (por omissão `0.05`); `ERROR_RATIO=0` desativa a injeção, por exemplo com `-e ERROR_RATIO=0` no `docker run` ou no `command` do serviço `k6`.
 
 ### Testes unitários
 

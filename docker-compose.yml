@@ -184,7 +184,7 @@ services:
     working_dir: /ci-scripts
     volumes:
       - ./k6:/ci-scripts:ro
-    command: run load-test.js
+    command: run -e ORDER_URL=http://order:8002 load-test.js
     networks:
       - ticketmei-net
     depends_on:

@@ -7,7 +7,7 @@ data:
     \ \"refresh\": \"5s\",\r\n  \"time\": {\r\n    \"from\": \"now-1h\",\r\n    \"to\":
     \"now\"\r\n  },\r\n  \"schemaVersion\": 39,\r\n  \"version\": 1,\r\n  \"templating\":
     {\r\n    \"list\": []\r\n  },\r\n  \"panels\": [\r\n    {\r\n      \"type\": \"row\",\r\n
-    \     \"title\": \"Recolha de m├®tricas\",\r\n      \"id\": 1,\r\n      \"collapsed\":
+    \     \"title\": \"Recolha de métricas\",\r\n      \"id\": 1,\r\n      \"collapsed\":
     false,\r\n      \"panels\": [],\r\n      \"gridPos\": {\r\n        \"h\": 1,\r\n
     \       \"w\": 24,\r\n        \"x\": 0,\r\n        \"y\": 0\r\n      }\r\n    },\r\n
     \   {\r\n      \"datasource\": {\r\n        \"type\": \"prometheus\",\r\n        \"uid\":
@@ -52,7 +52,7 @@ data:
     \         \"legendFormat\": \"{{pod}}\",\r\n          \"refId\": \"A\"\r\n        }\r\n
     \     ]\r\n    },\r\n    {\r\n      \"datasource\": {\r\n        \"type\": \"prometheus\",\r\n
     \       \"uid\": \"prometheus\"\r\n      },\r\n      \"id\": 5,\r\n      \"title\":
-    \"Mem├│ria por pod (working set)\",\r\n      \"type\": \"timeseries\",\r\n      \"gridPos\":
+    \"Memória por pod (working set)\",\r\n      \"type\": \"timeseries\",\r\n      \"gridPos\":
     {\r\n        \"h\": 8,\r\n        \"w\": 12,\r\n        \"x\": 12,\r\n        \"y\":
     6\r\n      },\r\n      \"fieldConfig\": {\r\n        \"defaults\": {\r\n          \"unit\":
     \"bytes\"\r\n        },\r\n        \"overrides\": []\r\n      },\r\n      \"options\":
@@ -65,7 +65,7 @@ data:
     \         \"legendFormat\": \"{{pod}}\",\r\n          \"refId\": \"A\"\r\n        }\r\n
     \     ]\r\n    },\r\n    {\r\n      \"datasource\": {\r\n        \"type\": \"prometheus\",\r\n
     \       \"uid\": \"prometheus\"\r\n      },\r\n      \"id\": 6,\r\n      \"title\":
-    \"Mem├│ria usada face ao limite\",\r\n      \"type\": \"timeseries\",\r\n      \"gridPos\":
+    \"Memória usada face ao limite\",\r\n      \"type\": \"timeseries\",\r\n      \"gridPos\":
     {\r\n        \"h\": 8,\r\n        \"w\": 12,\r\n        \"x\": 0,\r\n        \"y\":
     14\r\n      },\r\n      \"fieldConfig\": {\r\n        \"defaults\": {\r\n          \"unit\":
     \"percentunit\",\r\n          \"max\": 1,\r\n          \"min\": 0\r\n        },\r\n
@@ -80,7 +80,7 @@ data:
     \         \"legendFormat\": \"{{pod}}\",\r\n          \"refId\": \"A\"\r\n        }\r\n
     \     ]\r\n    },\r\n    {\r\n      \"datasource\": {\r\n        \"type\": \"prometheus\",\r\n
     \       \"uid\": \"prometheus\"\r\n      },\r\n      \"id\": 7,\r\n      \"title\":
-    \"CPU throttling (per├¡odos limitados)\",\r\n      \"type\": \"timeseries\",\r\n
+    \"CPU throttling (períodos limitados)\",\r\n      \"type\": \"timeseries\",\r\n
     \     \"gridPos\": {\r\n        \"h\": 8,\r\n        \"w\": 12,\r\n        \"x\":
     12,\r\n        \"y\": 14\r\n      },\r\n      \"fieldConfig\": {\r\n        \"defaults\":
     {\r\n          \"unit\": \"percentunit\",\r\n          \"max\": 1,\r\n          \"min\":
@@ -127,7 +127,7 @@ data:
     or vector(0)\",\r\n          \"legendFormat\": \"chaves\",\r\n          \"refId\":
     \"B\"\r\n        }\r\n      ]\r\n    },\r\n    {\r\n      \"datasource\": {\r\n
     \       \"type\": \"prometheus\",\r\n        \"uid\": \"prometheus\"\r\n      },\r\n
-    \     \"id\": 11,\r\n      \"title\": \"Mem├│ria do Redis\",\r\n      \"type\":
+    \     \"id\": 11,\r\n      \"title\": \"Memória do Redis\",\r\n      \"type\":
     \"timeseries\",\r\n      \"gridPos\": {\r\n        \"h\": 8,\r\n        \"w\":
     8,\r\n        \"x\": 16,\r\n        \"y\": 23\r\n      },\r\n      \"fieldConfig\":
     {\r\n        \"defaults\": {\r\n          \"unit\": \"bytes\"\r\n        },\r\n
@@ -170,7 +170,7 @@ data:
     \"legendFormat\": \"Catalog\", \"range\": true, \"refId\": \"B\"},\r\n        {\"editorMode\":
     \"code\", \"expr\": \"histogram_quantile(0.95, sum by (le) (rate(order_request_duration_seconds_bucket{endpoint!=\\\"/metrics\\\"}[5m])))\",
     \"legendFormat\": \"Order\", \"range\": true, \"refId\": \"C\"}\r\n      ],\r\n
-    \     \"title\": \"Lat├¬ncia p95\",\r\n      \"type\": \"timeseries\"\r\n    },\r\n
+    \     \"title\": \"Latência p95\",\r\n      \"type\": \"timeseries\"\r\n    },\r\n
     \   {\r\n      \"datasource\": {\"type\": \"prometheus\", \"uid\": \"prometheus\"},\r\n
     \     \"fieldConfig\": {\"defaults\": {\"unit\": \"s\"}, \"overrides\": []},\r\n
     \     \"gridPos\": {\"h\": 8, \"w\": 12, \"x\": 0, \"y\": 8},\r\n      \"id\":
@@ -183,10 +183,11 @@ data:
     \"legendFormat\": \"Catalog\", \"range\": true, \"refId\": \"B\"},\r\n        {\"editorMode\":
     \"code\", \"expr\": \"histogram_quantile(0.99, sum by (le) (rate(order_request_duration_seconds_bucket{endpoint!=\\\"/metrics\\\"}[5m])))\",
     \"legendFormat\": \"Order\", \"range\": true, \"refId\": \"C\"}\r\n      ],\r\n
-    \     \"title\": \"Lat├¬ncia p99\",\r\n      \"type\": \"timeseries\"\r\n    },\r\n
+    \     \"title\": \"Latência p99\",\r\n      \"type\": \"timeseries\"\r\n    },\r\n
     \   {\r\n      \"datasource\": {\"type\": \"prometheus\", \"uid\": \"prometheus\"},\r\n
-    \     \"fieldConfig\": {\"defaults\": {\"unit\": \"percentunit\"}, \"overrides\":
-    []},\r\n      \"gridPos\": {\"h\": 8, \"w\": 12, \"x\": 12, \"y\": 8},\r\n      \"id\":
+    \     \"fieldConfig\": {\"defaults\": {\"unit\": \"percentunit\", \"min\": 0,
+    \"decimals\": 2, \"custom\": {\"axisSoftMax\": 0.05}}, \"overrides\": []},\r\n
+    \     \"gridPos\": {\"h\": 8, \"w\": 12, \"x\": 12, \"y\": 8},\r\n      \"id\":
     4,\r\n      \"options\": {\r\n        \"legend\": {\"displayMode\": \"list\",
     \"placement\": \"bottom\", \"showLegend\": true},\r\n        \"tooltip\": {\"mode\":
     \"single\", \"sort\": \"none\"}\r\n      },\r\n      \"targets\": [\r\n        {\"editorMode\":
@@ -208,7 +209,7 @@ data:
     \"single\", \"sort\": \"none\"}\r\n      },\r\n      \"targets\": [\r\n        {\"editorMode\":
     \"code\", \"expr\": \"sum by (status) (increase(orders_initiated_total[5m]))\",
     \"legendFormat\": \"{{status}}\", \"range\": true, \"refId\": \"A\"}\r\n      ],\r\n
-    \     \"title\": \"Compras iniciadas por estado (├║ltimos 5 min)\",\r\n      \"type\":
+    \     \"title\": \"Compras iniciadas por estado (últimos 5 min)\",\r\n      \"type\":
     \"timeseries\"\r\n    },\r\n    {\r\n      \"datasource\": {\"type\": \"prometheus\",
     \"uid\": \"prometheus\"},\r\n      \"fieldConfig\": {\"defaults\": {\"unit\":
     \"short\"}, \"overrides\": []},\r\n      \"gridPos\": {\"h\": 8, \"w\": 12, \"x\":
@@ -217,8 +218,8 @@ data:
     \       \"tooltip\": {\"mode\": \"single\", \"sort\": \"none\"}\r\n      },\r\n
     \     \"targets\": [\r\n        {\"editorMode\": \"code\", \"expr\": \"sum by
     (status) (increase(notifications_processed_total[5m]))\", \"legendFormat\": \"{{status}}\",
-    \"range\": true, \"refId\": \"A\"}\r\n      ],\r\n      \"title\": \"Notifica├º├Áes
-    processadas por estado (├║ltimos 5 min)\",\r\n      \"type\": \"timeseries\"\r\n
+    \"range\": true, \"refId\": \"A\"}\r\n      ],\r\n      \"title\": \"Notificações
+    processadas por estado (últimos 5 min)\",\r\n      \"type\": \"timeseries\"\r\n
     \   },\r\n    {\r\n      \"datasource\": {\"type\": \"prometheus\", \"uid\": \"prometheus\"},\r\n
     \     \"fieldConfig\": {\"defaults\": {\"unit\": \"s\"}, \"overrides\": []},\r\n
     \     \"gridPos\": {\"h\": 8, \"w\": 12, \"x\": 0, \"y\": 24},\r\n      \"id\":
@@ -229,8 +230,8 @@ data:
     \"legendFormat\": \"p95\", \"range\": true, \"refId\": \"A\"},\r\n        {\"editorMode\":
     \"code\", \"expr\": \"sum(rate(notification_processing_duration_seconds_sum[5m]))
     / clamp_min(sum(rate(notification_processing_duration_seconds_count[5m])), 1e-9)\",
-    \"legendFormat\": \"M├®dia\", \"range\": true, \"refId\": \"B\"}\r\n      ],\r\n
-    \     \"title\": \"Dura├º├úo do processamento das notifica├º├Áes\",\r\n      \"type\":
+    \"legendFormat\": \"Média\", \"range\": true, \"refId\": \"B\"}\r\n      ],\r\n
+    \     \"title\": \"Duração do processamento das notificações\",\r\n      \"type\":
     \"timeseries\"\r\n    },\r\n    {\r\n      \"datasource\": {\"type\": \"prometheus\",
     \"uid\": \"prometheus\"},\r\n      \"fieldConfig\": {\"defaults\": {\"unit\":
     \"short\"}, \"overrides\": []},\r\n      \"gridPos\": {\"h\": 8, \"w\": 12, \"x\":
@@ -242,7 +243,7 @@ data:
     \"code\", \"expr\": \"rabbitmq_detailed_queue_messages_ready{queue=\\\"order_created\\\",vhost=\\\"/\\\"}\",
     \"legendFormat\": \"Prontas\", \"range\": true, \"refId\": \"B\"},\r\n        {\"editorMode\":
     \"code\", \"expr\": \"rabbitmq_detailed_queue_messages_unacked{queue=\\\"order_created\\\",vhost=\\\"/\\\"}\",
-    \"legendFormat\": \"N├úo confirmadas\", \"range\": true, \"refId\": \"C\"}\r\n
+    \"legendFormat\": \"Não confirmadas\", \"range\": true, \"refId\": \"C\"}\r\n
     \     ],\r\n      \"title\": \"Mensagens na fila order_created\",\r\n      \"type\":
     \"timeseries\"\r\n    }\r\n  ],\r\n  \"refresh\": \"5s\",\r\n  \"schemaVersion\":
     39,\r\n  \"tags\": [\"ticketmei\", \"phase-2\"],\r\n  \"time\": {\"from\": \"now-1h\",
