@@ -1,0 +1,7 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: payment-config
+  namespace: ticketmei
+data:
+  PAYMENT_DATABASE_PATH: /var/lib/payment/payments.db
