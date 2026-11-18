@@ -19,6 +19,7 @@ spec:
         prometheus.io/port: "8004"
         prometheus.io/path: /metrics
     spec:
+      enableServiceLinks: false
       securityContext:
         runAsNonRoot: true
         runAsUser: 10001

@@ -19,6 +19,7 @@ spec:
         prometheus.io/port: "8002"
         prometheus.io/path: /metrics
     spec:
+      enableServiceLinks: false
       containers:
         - name: order
           image: ghcr.io/bluedark67/ticketmei-order:sha-ab4884aa44b90f4e440502e0bb97dafe6a947394
