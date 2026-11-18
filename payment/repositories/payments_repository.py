@@ -1,0 +1,110 @@
+import sqlite3
+from contextlib import contextmanager
+from pathlib import Path
+from uuid import UUID
+
+from model.payment import Payment
+
+
+class PaymentAmountConflict(Exception):
+    pass
+
+
+class PaymentsRepository:
+    def __init__(self, database_path: str | Path):
+        if not str(database_path).strip() or str(database_path) == ":memory:":
+            raise ValueError("Payment requires a persistent database file path")
+        self.database_path = Path(database_path)
+
+    @contextmanager
+    def _connection(self):
+        connection = sqlite3.connect(self.database_path, timeout=5, isolation_level=None)
+        try:
+            connection.row_factory = sqlite3.Row
+            connection.execute("PRAGMA foreign_keys=ON")
+            connection.execute("PRAGMA synchronous=FULL")
+            yield connection
+        finally:
+            connection.close()
+
+    @contextmanager
+    def _transaction(self, connection):
+        connection.execute("BEGIN IMMEDIATE")
+        try:
+            yield
+            connection.commit()
+        except BaseException:
+            connection.rollback()
+            raise
+
+    def initialize(self) -> None:
+        self.database_path.parent.mkdir(parents=True, exist_ok=True)
+        with self._connection() as connection:
+            mode = connection.execute("PRAGMA journal_mode=WAL").fetchone()[0]
+            if mode.lower() != "wal":
+                raise sqlite3.OperationalError("Could not enable WAL for Payment")
+            with self._transaction(connection):
+                connection.execute("""
+                    CREATE TABLE IF NOT EXISTS payment_orders (
+                        order_id TEXT PRIMARY KEY NOT NULL,
+                        amount TEXT NOT NULL
+                    )
+                """)
+                connection.execute("""
+                    CREATE TABLE IF NOT EXISTS payment_attempts (
+                        id TEXT PRIMARY KEY NOT NULL,
+                        order_id TEXT NOT NULL REFERENCES payment_orders(order_id),
+                        status TEXT NOT NULL CHECK (status IN ('SUCCESS', 'FAILED')),
+                        processed_at TEXT NOT NULL
+                    )
+                """)
+                connection.execute("""
+                    CREATE UNIQUE INDEX IF NOT EXISTS payment_one_success_per_order
+                    ON payment_attempts(order_id) WHERE status = 'SUCCESS'
+                """)
+                connection.execute("""
+                    CREATE INDEX IF NOT EXISTS payment_attempts_by_order
+                    ON payment_attempts(order_id)
+                """)
+
+    def associate_order(self, order_id: UUID, amount: str) -> None:
+        with self._connection() as connection:
+            with self._transaction(connection):
+                row = connection.execute(
+                    "SELECT amount FROM payment_orders WHERE order_id = ?",
+                    (str(order_id),),
+                ).fetchone()
+                if row is None:
+                    connection.execute(
+                        "INSERT INTO payment_orders (order_id, amount) VALUES (?, ?)",
+                        (str(order_id), amount),
+                    )
+                elif row["amount"] != amount:
+                    raise PaymentAmountConflict
+
+    def get_success(self, order_id: UUID) -> Payment | None:
+        with self._connection() as connection:
+            row = connection.execute("""
+                SELECT a.id, a.order_id, o.amount, a.status, a.processed_at
+                FROM payment_attempts a
+                JOIN payment_orders o ON o.order_id = a.order_id
+                WHERE a.order_id = ? AND a.status = 'SUCCESS'
+            """, (str(order_id),)).fetchone()
+        return Payment.model_validate(dict(row)) if row else None
+
+    def save_attempt(self, payment: Payment) -> None:
+        with self._connection() as connection:
+            with self._transaction(connection):
+                row = connection.execute(
+                    "SELECT amount FROM payment_orders WHERE order_id = ?",
+                    (str(payment.order_id),),
+                ).fetchone()
+                if row is not None and row["amount"] != payment.amount:
+                    raise PaymentAmountConflict
+                connection.execute("""
+                    INSERT INTO payment_attempts (id, order_id, status, processed_at)
+                    VALUES (?, ?, ?, ?)
+                """, (
+                    str(payment.id), str(payment.order_id), payment.status.value,
+                    payment.model_dump(mode="json")["processed_at"],
+                ))

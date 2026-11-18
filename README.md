@@ -2,10 +2,46 @@
 
 Plataforma de venda de bilhetes para eventos, construída com uma arquitetura de microsserviços.
 
-O sistema permite consultar eventos e iniciar compras de bilhetes. Cada compra gera uma notificação assíncrona. Corre em Docker Compose para desenvolvimento e em Kubernetes para implementação, com CI/CD através de GitHub Actions e Argo CD, rate limiting com Redis e monitorização com Prometheus e Grafana.
+O sistema permite consultar eventos e iniciar compras de bilhetes, com notificações assíncronas através de RabbitMQ. A infraestrutura da Parte I usa Docker Compose e Kubernetes, com CI/CD através de GitHub Actions e Argo CD, rate limiting com Redis e monitorização com Prometheus e Grafana.
+
+## Estado da Parte II — Fase 1
+
+Estado em 18/11/2026: Payment implementado e validado localmente e em contentor isolado; integração com o novo Order/CB, infraestrutura e ensaio de carga ainda pendentes de validação conjunta. O checkout local de Order continua com o contrato antigo 202/PENDING. No fluxo pretendido, Order confirma e publica OrderCreated apenas após pagamento bem-sucedido.
+
+| Entrega | Estado e referência |
+|---|---|
+| Payment | [Execução, testes, falhas e métricas](#payment); 99 testes locais e contentor isolado validados nas etapas anteriores. |
+| Contratos | [API HTTP](docs/payment-api-contract.md) e [persistência/idempotência](docs/payment-storage-design.md), para alinhamento com o grupo. |
+| Order–Payment | [Roteiro 13.1](docs/order-payment-integration.md) preparado; nova versão de Order e validação conjunta pendentes. |
+| Notification | [Roteiro 14.1](docs/payment-notification-validation.md) e 15 testes locais preparados; sequência integrada pendente. |
+| Infraestrutura e métricas | [Checklist 15.1](docs/payment-infrastructure-validation.md) preparada; Payment ainda ausente de Compose, manifests e pipeline neste checkout. |
+| Teste de carga | [Roteiro 16.1](docs/payment-load-test-validation.md) preparado; novo cenário k6 e execução com a Pessoa 3 pendentes. |
+
+Os comandos de stack, CI/CD e k6 abaixo descrevem a base existente da Parte I; não incluem automaticamente Payment. A Pessoa 1 é responsável por Order/CB/retry, a Pessoa 2 por Catalog/Notification/Payment e a Pessoa 3 por infraestrutura/monitorização/k6. Preparar roteiros não conclui as etapas 13–16.
+
+Payment disponibiliza POST /payments, POST /payments/configure-faults e GET /metrics na porta interna proposta 8004. A configuração substitui os dois campos obrigatórios: error_rate entre 0 e 1 e delay_seconds não negativo; ambos a zero repõem o funcionamento normal. As métricas são payment_requests_total{http_status} e payment_processing_duration_seconds. Consultar os roteiros antes de usar os endpoints no ambiente integrado.
+
+### Integrações pendentes de Payment
+
+Etapa 13.1 preparada: [documento e roteiro de integração com Order](docs/order-payment-integration.md), para partilhar com a Pessoa 1. A integração real da etapa 13 aguarda a branch/commit com o novo cliente Payment e CB/retries, respetivos parâmetros e execução dos cenários conjuntos. Preparar o documento não conclui a integração. GET /metrics já expõe payment_requests_total e payment_processing_duration_seconds.
+
+A porta 8004 é a convenção local proposta. O endereço interno e a integração em Compose/Kubernetes serão alinhados com a Pessoa 3; esta versão não altera infraestrutura ou CI/CD.
+
+Consultar o [contrato HTTP](docs/payment-api-contract.md) e o [desenho de persistência e idempotência](docs/payment-storage-design.md), ainda como propostas para alinhamento com o grupo.
+
+Preparação da etapa 15.1: [documento e checklist de Compose, Kubernetes e métricas](docs/payment-infrastructure-validation.md) disponíveis para a Pessoa 3. A etapa 15 continua pendente da entrega da infraestrutura e validação conjunta; nenhuma configuração de infraestrutura foi alterada nesta preparação.
+
+### Teste de carga de Payment
+
+O [roteiro de participação no ensaio](docs/payment-load-test-validation.md) define a entrega da Pessoa 3: 50 POST /orders/s pelo Gateway, referência normal, 120 s de degradação por erros (error_rate=0.8, delay_seconds=0) ou atraso (error_rate=0, delay_seconds=10), e recuperação após reposição de ambos a zero. Cada perfil corresponde a uma execução independente. Durações de referência/recuperação e capacidade do gerador são registadas com o perfil real do CB antes de executar.
+
+A Pessoa 2 aplica e repõe a configuração, acompanha as métricas de Payment e valida pagamentos/Notification com evidência de Order. O contador inclui retries e diagnósticos diretos; os histogramas Payment e a latência de checkout medem camadas diferentes. Respostas de pedidos em curso podem chegar durante OPEN; a ausência de novas chamadas exige evidência do cliente Order. Métricas agregadas não comprovam sozinhas unicidade de cobrança ou causalidade de Notification.
+
+O k6 existente ainda testa a Parte I. Nenhum cenário novo foi implementado ou executado nesta preparação; a etapa 16 aguarda o ensaio conjunto e os resultados. As etapas 13–15 também continuam pendentes das entregas/validações conjuntas. Não há comando de execução validado para o cenário futuro.
 
 ## Índice
 
+- [Estado da Parte II — Fase 1](#estado-da-parte-ii--fase-1)
 - [Arquitetura](#arquitetura)
 - [Estrutura do repositório](#estrutura-do-repositório)
 - [Pré-requisitos](#pré-requisitos)
@@ -13,12 +49,17 @@ O sistema permite consultar eventos e iniciar compras de bilhetes. Cada compra g
 - [Implementação em Kubernetes](#implementação-em-kubernetes)
 - [CI/CD](#cicd)
 - [Serviços](#serviços)
+  - [Payment: API, modelos e falhas](#payment)
 - [Monitorização](#monitorização)
+  - [Métricas de Payment](#métricas-de-payment)
 - [Testes](#testes)
+  - [Testes dos modelos de Payment](#testes-dos-modelos-de-payment)
 - [Dados persistentes](#dados-persistentes)
+  - [Persistência e concorrência de Payment](#persistência-e-concorrência-de-payment)
 - [Desenvolvimento local](#desenvolvimento-local)
-- [Resolução de problemas](#resolução-de-problemas)
-- [Limitações conhecidas](#limitações-conhecidas)
+  - [Executar Payment localmente](#executar-payment-localmente)
+- [Execução isolada de Payment em contentor](#execução-isolada-de-payment-em-contentor)
+- [Histórico de validação de Payment](#histórico-de-validação-de-payment)
 - [Utilização de IA](#utilização-de-ia)
 - [Autores](#autores)
 
@@ -31,6 +72,7 @@ Todo o tráfego externo entra pelo **API Gateway**, que comunica de forma síncr
 | API Gateway | Ponto de entrada, encaminhamento e rate limiting de `POST /orders` | FastAPI, httpx, Redis |
 | Catalog | Metadados dos eventos (nome, local, data, preço base) | FastAPI, Pydantic, Faker |
 | Order | Criação e consulta de compras; publicação de `OrderCreated` | FastAPI, SQLite, aio-pika |
+| Payment | Simulação/persistência de pagamentos, falhas dinâmicas e métricas; integração pendente | FastAPI, SQLite, prometheus-client |
 | Notification | Consumo de `OrderCreated` e simulação do envio de email (100 ms) | FastAPI, aio-pika |
 | RabbitMQ | Fila durável `order_created` entre Order e Notification | RabbitMQ 3.13 |
 | Redis | Contadores partilhados do rate limiter | Redis 7.4 |
@@ -46,6 +88,7 @@ Os serviços usam Python 3.13 nas imagens Docker.
 ├── catalog/                # Serviço Catalog
 ├── order/                  # Serviço Order
 ├── notification/           # Serviço Notification
+├── payment/                # Payment; integração na stack pendente
 ├── rabbitmq/               # Plugins do RabbitMQ (Compose)
 ├── grafana/provisioning/   # Datasource e dashboards do Grafana (Compose)
 ├── k6/                     # Testes de carga
@@ -274,6 +317,92 @@ kubectl apply -f argocd/application.yaml
 kubectl get applications -n argocd -w
 ```
 
+## Desenvolvimento local
+
+Os comandos de cada serviço indicam o diretório de execução. Para Payment, começar na raiz do repositório.
+
+### Executar Payment localmente
+
+Requisitos: Python 3.12 ou 3.13 com `venv` e `pip`, porta local 8004 disponível e diretório gravável para SQLite. Não requer RabbitMQ, Redis ou um servidor de base de dados separado.
+
+No PowerShell, a partir da raiz do repositório:
+
+```powershell
+cd payment
+python -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements.txt
+.\.venv\Scripts\python.exe -m uvicorn main:app --host 127.0.0.1 --port 8004 --workers 1
+```
+
+Não é necessário ativar o ambiente virtual. Executar o servidor a partir de `payment/` para resolver os imports locais. Usar um único worker, sem `--reload`, conforme a estratégia prevista de coordenação num processo. Encerrar com `Ctrl+C`.
+
+| Endereço | Resultado |
+|---|---|
+| http://127.0.0.1:8004/ | HTTP 200 e identificação do serviço. |
+| http://127.0.0.1:8004/docs | Documentação Swagger UI automática. |
+| http://127.0.0.1:8004/openapi.json | Especificação OpenAPI, título `TicketMEI Payment`. |
+
+Resposta de `GET /`:
+
+```json
+{
+  "message": "TicketMEI Payment Service is running"
+}
+```
+
+A resposta de identificação confirma apenas disponibilidade HTTP. O arranque também inicializa SQLite; o fluxo POST /payments verifica o processamento e a persistência.
+
+## Execução isolada de Payment em contentor
+
+Pré-requisitos: Docker Desktop com motor Linux ativo e porta 8004 disponível. A partir da raiz do repositório, consultar os recursos existentes antes de criar os nomes do exemplo:
+
+```powershell
+docker context show
+docker info
+docker ps -a --format '{{.Names}}'
+docker volume ls
+```
+
+Se necessário, iniciar o Docker Desktop com `docker desktop start` e aguardar o motor disponível. A imagem usa Python 3.13-slim, WORKDIR /app e apenas requirements.txt de produção. Os packages são copiados explicitamente; .venv, testes, dados SQLite, ficheiros .env, logs e caches ficam fora do contexto de build.
+
+Construir e executar:
+
+```powershell
+docker build -t ticketmei-payment:local ./payment
+docker volume create ticketmei-payment-data
+docker run -d --name ticketmei-payment-local -p 127.0.0.1:8004:8004 --mount type=volume,source=ticketmei-payment-data,target=/var/lib/payment ticketmei-payment:local
+```
+
+Usar um nome diferente se os nomes indicados já pertencerem a outro trabalho; não remover recursos existentes para resolver conflitos. A publicação em 127.0.0.1 serve a verificação administrativa local, sem expor Payment na rede externa. Dentro do contentor, Uvicorn escuta em 0.0.0.0:8004, com um worker e sem reload.
+
+O utilizador/grupo appuser tem UID/GID 10001. O diretório /var/lib/payment é criado com esse proprietário durante o build. PAYMENT_DATABASE_PATH tem por omissão /var/lib/payment/payments.db. O volume nomeado deve preservar todo o diretório, incluindo ficheiros WAL/SHM. Não há VOLUME anónimo no Dockerfile. Volumes existentes precisam de permissões compatíveis; o arranque não executa chown como root nem muda automaticamente dados preexistentes.
+
+Consultar estado, logs e métricas:
+
+```powershell
+docker inspect --format '{{.State.Health.Status}}' ticketmei-payment-local
+docker logs --tail 50 ticketmei-payment-local
+Invoke-WebRequest -Uri http://127.0.0.1:8004/metrics
+```
+
+O HEALTHCHECK usa urllib.request da biblioteca padrão para GET /metrics, a cada 10 s, com timeout Docker de 5 s, timeout HTTP de 2 s, período inicial de 20 s e três falhas consecutivas para unhealthy. Não instala curl nem incrementa o contador de pagamentos. Verifica disponibilidade HTTP, não uma nova gravação na base em cada execução.
+
+Recriar o contentor preservando pagamentos no mesmo volume:
+
+```powershell
+docker stop --time 30 ticketmei-payment-local
+docker rm ticketmei-payment-local
+docker run -d --name ticketmei-payment-local -p 127.0.0.1:8004:8004 --mount type=volume,source=ticketmei-payment-data,target=/var/lib/payment ticketmei-payment:local
+```
+
+Ao recriar com o mesmo volume, um pagamento bem-sucedido deve ser recuperado com HTTP 200, mesmo UUID e timestamp. Configuração de falhas e métricas voltam a zero no novo processo. Nunca executar duas instâncias/workers simultâneos sobre esta base.
+
+Remover o contentor não elimina o volume nomeado. Para eliminar explicitamente os dados deste exemplo, depois de parar/remover o contentor e confirmar que são apenas dados de teste:
+
+```powershell
+docker volume rm ticketmei-payment-data
+```
+
 ## CI/CD
 
 O workflow [ci.yml](./.github/workflows/ci.yml) corre em cada `push`, `pull_request`.
@@ -388,6 +517,132 @@ A compra guardada tem `order_id`, `customer_id`, `event_id`, `quantity`, `email`
 | `order_requests_total` | Counter | `method`, `endpoint`, `http_status` |
 | `order_request_duration_seconds` | Histogram | `endpoint` |
 
+### Payment
+
+Microsserviço Payment em Python/FastAPI, com as etapas 3–12 da Parte II, Fase 1. Processa pagamentos simulados bem-sucedidos, guarda-os em SQLite e coordena pedidos simultâneos por compra e recupera o sucesso original. Aplica a taxa de erros às novas tentativas e preserva o histórico de falhas. Aplica atrasos assíncronos e permite repor a configuração sem reiniciar. Não comunica com Order ou outros serviços.
+
+Os caminhos da tabela seguinte são relativos a `payment/`.
+
+#### Estrutura de Payment
+
+| Ficheiro ou pasta | Responsabilidade |
+|---|---|
+| `main.py` | Factory create_app, routers e inicialização SQLite no lifespan. |
+| `Dockerfile` | Imagem Python 3.13 com utilizador sem privilégios e HEALTHCHECK. |
+| `.dockerignore` | Exclui ambiente local, testes, caches e dados do contexto de build. |
+| `requirements.txt` | Dependências Python do serviço. |
+| `controller/home_controller.py` | Resposta de identificação em `GET /`. |
+| `controller/` | Camada HTTP: rotas e tratamento dos pedidos. |
+| `model/fault_configuration.py` | Configuração imutável com validação de taxa e atraso. |
+| `services/fault_configuration_store.py` | Snapshots e substituição completa em memória. |
+| `tests/test_payment_delays.py` | Testes controlados de espera, reposição, cancelamento e concorrência. |
+| `tests/test_simulated_errors.py` | Testes determinísticos de probabilidades, respostas FAILED e recuperação. |
+| `tests/test_fault_configuration.py` | Testes de validação HTTP, reposição, isolamento e concorrência. |
+| `model/payment.py` | Modelos PaymentCreate, PaymentStatus e Payment, com validação e serialização. |
+| `tests/test_payment_models.py` | Testes unitários dos modelos e exemplos do contrato. |
+| `controller/payments_controller.py` | POST /payments e respostas HTTP. |
+| `services/payments_service.py` | Processamento simulado e recuperação de sucesso anterior. |
+| `services/order_locks.py` | Locks por compra com contagem de detentores e pedidos à espera. |
+| `services/thread_operations.py` | Conclusão das operações em thread antes de propagar cancelamento. |
+| `tests/test_payment_concurrency.py` | Testes assíncronos de concorrência, cancelamento e recuperação. |
+| `repositories/payments_repository.py` | Ligações, esquema, transações e consultas SQLite. |
+| `tests/test_payments.py` | Testes HTTP, persistência e falhas técnicas. |
+| `requirements-dev.txt` | Dependências de desenvolvimento, incluindo httpx para TestClient. |
+| `monitoring/metrics.py` | Registry, Counter HTTP e Histogram de duração por aplicação. |
+| `monitoring/middleware.py` | Instrumentação ASGI de POST /payments por código HTTP. |
+| `controller/metrics_controller.py` | Exposição em texto Prometheus em GET /metrics. |
+| `tests/test_payment_duration.py` | Duração, buckets, relógio controlado e consistência com Counter. |
+| `tests/test_payment_metrics.py` | Contagem, exclusões, concorrência, cancelamentos e isolamento. |
+
+Os ficheiros `__init__.py` identificam os packages Python. A monitorização expõe o Counter HTTP e o histograma de duração.
+
+#### Pagamentos e respostas HTTP
+
+Exemplo PowerShell com o servidor ativo:
+
+```powershell
+$paymentRequest = @{ order_id = [guid]::NewGuid().ToString(); amount = "40.00" } | ConvertTo-Json
+Invoke-RestMethod -Method Post -Uri http://127.0.0.1:8004/payments -ContentType 'application/json' -Body $paymentRequest
+```
+
+Resposta inicial: HTTP 201 e objeto com `id`, `order_id`, `amount`, `status: "SUCCESS"` e `processed_at` UTC. Repetir a mesma variável `$paymentRequest` recupera o mesmo objeto com HTTP 200. Alterar o montante para o mesmo order_id devolve HTTP 409 com `PAYMENT_AMOUNT_CONFLICT`. Um pedido inválido devolve HTTP 422 sem criar associação ou tentativa.
+
+O serviço só devolve sucesso depois de confirmar o commit da tentativa. Erros SQLite/IO devolvem HTTP 500 com `{"detail": "Payment storage unavailable"}`; não representam uma falha simulada de pagamento. A simulação decide SUCCESS/FAILED a partir de error_rate, com atraso assíncrono conforme delay_seconds.
+
+#### Modelos e validação de Payment
+
+| Modelo | Campos |
+|---|---|
+| `PaymentCreate` | `order_id` UUID e `amount` como string validada. |
+| `PaymentStatus` | Enum de strings `SUCCESS` ou `FAILED`. |
+| `Payment` | `id`, `order_id`, `amount`, `status` e `processed_at`. |
+
+Todos os campos são obrigatórios, sem valores nulos ou geração automática de identificadores/timestamps. Os modelos rejeitam campos adicionais.
+
+`amount` mantém uma string positiva com duas casas decimais, ponto e dígitos ASCII, como `"40.00"`. O tipo reutilizável `PaymentAmount` aplica a mesma regra ao pedido e ao resultado. A validação usa `Decimal` para verificar positividade, sem float ou arredondamento. Rejeita números JSON, zero, negativos, espaços, quebras de linha, vírgulas, notação exponencial e casas decimais diferentes de duas. Não é imposto um montante máximo.
+
+Identificadores são UUIDs, sem restrição de versão, serializados no formato canónico. `processed_at` aceita strings RFC 3339 com fuso ou objetos datetime com fuso, normaliza para UTC e serializa com `Z`, mantendo microssegundos quando existirem. Rejeita datas sem hora, horas sem fuso e timestamps numéricos.
+
+Exemplo de validação em Python, a partir de `payment/`:
+
+```python
+from model.payment import PaymentCreate
+
+request = PaymentCreate.model_validate({
+    "order_id": "2eea88a3-0546-4507-bfd8-937410f94975",
+    "amount": "40.00",
+})
+print(request.model_dump_json())
+```
+
+Entradas inválidas nos modelos produzem `pydantic.ValidationError`. No endpoint, FastAPI devolve HTTP 422 antes de executar o serviço. Os modelos estão associados a POST /payments e aparecem no OpenAPI.
+
+#### Configuração de falhas de Payment
+
+`POST /payments/configure-faults` substitui os dois campos obrigatórios e devolve HTTP 200 com o snapshot aplicado, sem envelope adicional:
+
+```json
+{
+  "error_rate": 0.8,
+  "delay_seconds": 10.0
+}
+```
+
+`error_rate` é um número finito entre 0 e 1: 0.8 significa 80%, seguindo ERROR_RATIO do k6 e as taxas fracionárias dos dashboards. `delay_seconds` é um número finito não negativo em segundos, incluindo frações, sem limite máximo arbitrário.
+
+Aceitar números JSON inteiros ou decimais. Rejeitar strings, booleanos, null, campos adicionais, valores não finitos e valores fora dos intervalos com 422, sem alterar o estado anterior. O detalhe do erro mantém o formato FastAPI; valores não finitos são representados como texto para garantir JSON válido.
+
+Reposição sem reinício: enviar `{"error_rate": 0, "delay_seconds": 0}`. Não há atualização parcial nem GET de configuração; a resposta mostra o snapshot aplicado pelo próprio pedido, que pode ser substituído posteriormente.
+
+O gestor pertence ao PaymentsService da aplicação: começa a zero, substitui uma referência completa sem await e preserva snapshots anteriores imutáveis. Aplicações distintas têm estados independentes. Reiniciar repõe a configuração a zero, preservando pagamentos SQLite. Configurar não escreve na base nem adquire locks por compra. Não há estado global de módulo ou encaminhamento pelo Gateway.
+
+**error_rate e delay_seconds são aplicados às novas tentativas.** A tentativa nova obtém um snapshot depois de adquirir o lock e excluir sucesso anterior; mudanças posteriores não afetam essa tentativa. Pedidos ainda à espera usam a configuração vigente quando começarem. Recuperações de sucesso não consultam a configuração nem sorteiam novamente.
+
+Na taxa zero, a tentativa tem SUCCESS; na taxa um, FAILED, sem sorteio em ambos os casos. Entre zero e um, usa random.random da biblioteca padrão: falha se o valor sorteado for estritamente inferior a error_rate. É uma probabilidade independente por tentativa, não uma quota garantida numa amostra pequena. Não há seed fixa em produção; o construtor PaymentsService permite injetar random_source para testes determinísticos.
+
+Cada tentativa concluída recebe UUID e timestamp UTC próprios e só é devolvida após commit. FAILED devolve HTTP 500 com os cinco campos Payment diretamente, sem envelope detail. Erro de armazenamento devolve HTTP 500 com detail="Payment storage unavailable", sem apresentar uma tentativa como persistida. O OpenAPI documenta ambos os formatos.
+
+Repetir após FAILED permite outra tentativa, preservando o histórico e o montante associado. Depois de um SUCCESS, repetições devolvem sempre o original com 200, mesmo a 100% de erros. Alterar o montante após falha ou sucesso continua a devolver 409. Atrasos artificiais implementados na etapa 9, conforme descrito abaixo.
+
+Exemplo PowerShell:
+
+```powershell
+$faultConfiguration = @{ error_rate = 0.8; delay_seconds = 10 } | ConvertTo-Json
+Invoke-RestMethod -Method Post -Uri http://127.0.0.1:8004/payments/configure-faults -ContentType 'application/json' -Body $faultConfiguration
+$normalConfiguration = @{ error_rate = 0; delay_seconds = 0 } | ConvertTo-Json
+Invoke-RestMethod -Method Post -Uri http://127.0.0.1:8004/payments/configure-faults -ContentType 'application/json' -Body $normalConfiguration
+```
+
+##### Atrasos e reposição — etapa 9
+
+Depois de decidir SUCCESS/FAILED pelo snapshot, o serviço aguarda asyncio.sleep(delay_seconds) apenas se o atraso for positivo. A espera aplica-se aos dois resultados. Só depois gera UUID e processed_at UTC, guarda a tentativa e responde após commit. Não mantém ligação/transação SQLite aberta durante a espera; apenas o lock daquela compra. Outras compras e o endpoint de configuração continuam disponíveis.
+
+Repor ambos os campos a zero restaura as próximas tentativas, sem reinício. Uma tentativa em curso mantém a taxa e o atraso originais; a reposição não encurta a sua espera. Pedidos ainda à espera do lock capturam a configuração quando iniciarem o processamento. Um duplicado de um sucesso aguarda o processamento original, recupera-o com 200 e não executa novo atraso.
+
+A espera artificial é cancelável sem shield. Cancelar durante a espera preserva a associação compra–montante, não guarda resultado final, limpa o lock e permite retry com a configuração vigente. Depois de agendada uma operação SQLite, mantém-se a regra de aguardar commit/rollback antes de libertar o lock. Um timeout do cliente não prova cancelamento do handler: se o sucesso for guardado, a repetição recupera-o sem duplicação.
+
+O argumento opcional sleep_source no construtor PaymentsService, depois de random_source, permite injetar uma espera assíncrona para testes; em produção usa asyncio.sleep. Testes usam eventos e AsyncMock, sem patch global de asyncio.sleep ou esperas reais de dez segundos.
+
 ### Notification
 
 O Notification não tem API de negócio, só `GET /metrics`. Quando arranca, liga-se ao RabbitMQ e consome a fila `order_created` com `prefetch_count=1`. Para cada mensagem:
@@ -437,6 +692,67 @@ O Grafana configura automaticamente a datasource Prometheus e os dashboards da p
 
 O dashboard RabbitMQ-Overview filtra os dados pelas variáveis `namespace` e `rabbitmq_cluster`, que vêm da métrica `rabbitmq_identity_info`. No Compose, o job `rabbitmq-overview` acrescenta a label `namespace="ticketmei"` para o dashboard funcionar igual nos dois ambientes.
 
+### Métricas de Payment
+
+GET /metrics devolve HTTP 200 em texto Prometheus, com Content-Type definido por CONTENT_TYPE_LATEST. Usa generate_latest sobre um CollectorRegistry próprio de cada aplicação, criado na factory e guardado em app.state.metrics; não usa o registry global nem consulta SQLite ou locks de compras no scraping.
+
+O Counter payment_requests_total tem apenas a label http_status. As séries 200, 201, 409, 422 e 500 começam a zero. A biblioteca também pode expor payment_requests_created, auxiliar do Counter. O histograma de duração foi acrescentado na etapa 11, conforme descrito abaixo.
+
+Exemplo depois de uma resposta de cada código:
+
+```text
+# HELP payment_requests_total Total HTTP POST /payments requests by response status
+# TYPE payment_requests_total counter
+payment_requests_total{http_status="200"} 1.0
+payment_requests_total{http_status="201"} 1.0
+payment_requests_total{http_status="409"} 1.0
+payment_requests_total{http_status="422"} 1.0
+payment_requests_total{http_status="500"} 1.0
+```
+
+Conta todos os POST no caminho exato /payments, incluindo recuperação de sucesso, conflito de montante e validação. Mede pedidos HTTP, não compras únicas ou tentativas SQLite. Falha simulada e erro técnico partilham a série 500. Não inclui identificadores de compras, emails ou outros labels de cardinalidade variável.
+
+Exclui GET /metrics, configuração de falhas (válida ou inválida), identificação, documentação, rotas inexistentes e métodos diferentes. POST /payments/ com redirecionamento não conta; o POST subsequente ao caminho canónico conta normalmente. Scraping repetido não altera os valores.
+
+O middleware ASGI puro incrementa uma vez ao observar http.response.start. Pedidos ainda em espera não contam até iniciar resposta. Erro inesperado antes da resposta incrementa 500 e é propagado para o tratamento padrão. Erros após início não contam novamente. Cancelamento antes do início não inventa 500 ou 499; depois do início mantém a contagem já feita. Um timeout no cliente não implica cancelamento no servidor.
+
+Os contadores pertencem à aplicação/processo, não à base: nova aplicação começa a zero mesmo usando pagamentos persistidos anteriores. Aplicações criadas no mesmo processo não misturam valores nem provocam colisões de registo. Reiniciar apenas o lifespan do mesmo objeto de aplicação não cria outro registry. A configuração de scraping Prometheus e dashboards será integrada com a Pessoa 3.
+
+#### Duração dos pedidos de Payment
+
+payment_processing_duration_seconds é um Histogram em segundos, sem labels adicionais. Mede todos os POST /payments desde a entrada no middleware até ao início dos headers HTTP, com perf_counter. Inclui validação, espera pelo lock, consultas/escritas SQLite e atraso artificial; inclui também repetições 200, conflitos 409, validação 422 e falhas 500. Não mede apenas tentativas novas nem a transmissão do corpo da resposta.
+
+Usa o mesmo registry e âmbito do Counter: configuração, scraping, restantes rotas/métodos e redirecionamento ficam excluídos. Counter e histograma são atualizados juntos numa operação síncrona sem await. Após terminarem os pedidos, _count corresponde à soma de payment_requests_total. Pedidos ainda em espera não produzem observação. Cancelamento antes da resposta não observa; erro inesperado antes da resposta observa uma vez juntamente com 500. Erro/cancelamento depois de iniciada a resposta não duplica a observação.
+
+Buckets explícitos em segundos:
+
+```text
+0.005, 0.01, 0.025, 0.05, 0.075, 0.1,
+0.25, 0.5, 0.75, 1, 2.5, 5, 7.5, 10,
+15, 30, 60, +Inf
+```
+
+Limites acima de 10 s distinguem o atraso de dez segundos acrescido de processamento. Valores superiores a 60 s continuam no bucket +Inf. GET /metrics expõe payment_processing_duration_seconds_bucket (apenas label automática le), _count e _sum; a biblioteca também pode expor _created. Contagem, soma e buckets começam a zero numa nova aplicação, sem alterar pagamentos persistidos. Não é necessário configurar outro endpoint ou dependência.
+
+Exemplo de média de duração em segundos, para integração futura pela Pessoa 3:
+
+```promql
+rate(payment_processing_duration_seconds_sum[5m])
+/
+rate(payment_processing_duration_seconds_count[5m])
+```
+
+Exemplo de percentil 95 agregado por buckets:
+
+```promql
+histogram_quantile(
+  0.95,
+  sum by (le) (
+    rate(payment_processing_duration_seconds_bucket[5m])
+  )
+)
+```
+
 ### Atualizar os dashboards no Kubernetes
 
 O Argo CD ignora ficheiros `*.json` em `k8s/`, por isso os dashboards estão incluídos em ConfigMaps. Depois de alterar um JSON, regenere a ConfigMap correspondente:
@@ -465,7 +781,9 @@ python -c "import json; d=json.load(open('grafana/provisioning/dashboards/rabbit
 
 ### Testes de carga (k6)
 
-O script [k6/load-test.js](./k6/load-test.js) corre no CI e pode ser executado localmente com a stack Compose iniciada:
+O script [k6/load-test.js](./k6/load-test.js) corresponde aos cenários da **Parte I** e corre no CI. Os 50 VUs do cenário de eventos não equivalem a 50 compras/s. O ensaio da Parte II exige 50 POST /orders/s pelo Gateway, degradação durante 120 s e recuperação; o [roteiro 16.1](docs/payment-load-test-validation.md) define a entrega pendente da Pessoa 3. Este script ainda espera 202/PENDING e precisa de alinhamento antes da integração do novo Order.
+
+Para executar os cenários antigos com a stack Compose iniciada:
 
 ```bash
 docker compose --profile testing run --rm k6
@@ -525,28 +843,111 @@ cd order
 python -m pip install -r requirements.txt pytest httpx
 python -m pytest tests -v
 cd ..
-
-# Notification (scripts executados como módulos)
-cd notification
-python -m pip install -r requirements.txt
-python -m tests.test_order_created
-python -m tests.test_notification
-python -m tests.test_order_created_consumer
-cd ..
 ```
 
-Os testes do Notification não precisam de RabbitMQ. Os tracebacks dos casos de falha simulados são esperados.
+Payment e Notification usam unittest e ambientes separados. A partir da raiz, em PowerShell, executar cada suite num processo próprio:
+
+```powershell
+Push-Location payment
+try {
+    python -m venv .venv
+    .\.venv\Scripts\python.exe -m pip install -r requirements-dev.txt
+    .\.venv\Scripts\python.exe -m unittest discover -s tests -v
+} finally {
+    Pop-Location
+}
+```
+
+```powershell
+Push-Location notification
+try {
+    python -m venv .venv
+    .\.venv\Scripts\python.exe -m pip install -r requirements.txt
+    .\.venv\Scripts\python.exe -m unittest discover -s tests -v
+} finally {
+    Pop-Location
+}
+```
+
+Se o ambiente já existir, reutilizá-lo e omitir a criação. As suites locais não precisam de RabbitMQ, Order ou Payment externos: Notification usa mocks e Payment usa dados temporários. Não juntar as suites num único processo devido aos nomes de packages partilhados. Os logs dos casos de falha simulados são esperados. As validações anteriores aprovaram 99 testes de Payment e 15 de Notification; isso não representa um teste de carga ou validação end-to-end.
+
+### Testes dos modelos de Payment
+
+A partir de `payment/`, executar com a biblioteca padrão `unittest`, sem instalar dependências adicionais:
+
+```powershell
+.\.venv\Scripts\python.exe -m unittest discover -s tests -p "test_payment_models.py" -v
+```
+
+Os testes cobrem dados válidos/inválidos, tipos estritos do montante, campos obrigatórios/adicionais, UUIDs, estados, timestamps, conversão UTC, serialização e exemplos do contrato HTTP.
+
+A suite completa usa o comando da secção anterior, com requirements-dev.txt. Os comandos deste bloco são executados em payment/, usando as dependências já instaladas no ambiente do serviço.
 
 ## Dados persistentes
 
 | Componente | Dados | Kubernetes | Docker Compose |
 |---|---|---|---|
+| Payment | Pagamentos (SQLite), incluindo WAL/SHM em /var/lib/payment | PVC ainda por integrar | Volume na stack ainda por integrar; volume nomeado validado isoladamente |
 | Order | Compras (SQLite) | PVC `order-data` (1 GiB) | Volume `order-data` |
 | RabbitMQ | Estado do broker e mensagens duráveis | PVC `data-rabbitmq-0` (1 GiB), retido se o StatefulSet for removido | Volume `rabbitmq-data` |
 | Prometheus | Séries temporais (7 dias no Kubernetes) | PVC `prometheus-data` (2 GiB) | Volume `prometheus-data` |
 | Grafana | Utilizadores e estado | PVC `grafana-data` (1 GiB) | Volume `grafana-data` |
 
+Identidade do contentor: UID/GID 10001; requisitos de volumes e permissões na secção [Execução isolada de Payment em contentor](#execução-isolada-de-payment-em-contentor) e na [checklist de infraestrutura](docs/payment-infrastructure-validation.md).
+
 O Gateway não guarda estado. O Redis guarda apenas contadores temporários, sem persistência em disco. O Catalog lê os eventos de um ficheiro, e o Notification não guarda dados de negócio.
+
+### Persistência e concorrência de Payment
+
+`PAYMENT_DATABASE_PATH` define o ficheiro, por omissão `data/payments.db` relativo ao diretório de trabalho. Em contentor está previsto `/var/lib/payment/payments.db`. A factory `create_app(database_path=...)` permite indicar um caminho explícito, que prevalece sobre a variável. Caminhos vazios e `:memory:` são rejeitados no arranque.
+
+O diretório e o esquema são criados no lifespan, sem efeitos de escrita ao importar a aplicação. O arranque falha se a base não puder ser inicializada; não existe fallback para memória.
+
+SQLite usa WAL, synchronous=FULL, foreign_keys=ON e timeout de cinco segundos. Operações de base de dados executam em threads com ligações locais e transações curtas. `payment_orders` fixa o montante por compra; `payment_attempts` guarda tentativas concluídas, com índice que permite apenas um SUCCESS por compra. Não há limpeza automática. O diretório local `payment/data/` está ignorado pelo Git.
+
+Sucessos são recuperáveis após reinício usando o mesmo ficheiro. Preservar todo o diretório da base, incluindo ficheiros WAL auxiliares; não copiar apenas o .db de uma base ativa. Volumes e infraestrutura serão integrados com a Pessoa 3.
+
+**Coordenação da etapa 6:** um asyncio.Lock por order_id protege o processamento inteiro. Pedidos repetidos aguardam sem novo timeout interno e consultam novamente o resultado: primeiro sucesso 201, restantes 200 com o mesmo objeto. Montante diferente continua a devolver 409. Compras diferentes usam locks independentes. O registo conta detentores e pedidos à espera, removendo a entrada quando não há referências. Alterações do registo não têm await e são indivisíveis no mesmo event loop.
+
+Operações SQLite agendadas em threads são acompanhadas por tarefas protegidas com shield. Se o pedido for cancelado, o lock permanece adquirido até a operação terminar, mesmo com cancelamentos repetidos; só depois é propagado CancelledError, sem executar os passos seguintes. Erros durante esse cancelamento são recolhidos e registados. O índice de sucesso único permanece como proteção adicional.
+
+Um timeout/desligamento do cliente não prova falha nem implica necessariamente cancelamento do handler. Repetir o mesmo order_id recupera o sucesso persistido. A garantia limita-se a uma réplica, um processo e o mesmo ficheiro persistente; não se estende a vários workers ou fornecedores reais de pagamentos.
+
+## Histórico de validação de Payment
+
+Resultados registados nas etapas anteriores; a migração documental não voltou a executar estes testes. As contagens são cumulativas em cada etapa e as medições locais não são garantias de desempenho.
+
+**Origem: Testes dos modelos.**
+
+Validação da etapa 5: 29 testes aprovados (14 de modelos e 15 de HTTP/persistência), usando ficheiros temporários. Verificação adicional com Uvicorn real confirmou 201/200/409/422 e recuperação do mesmo pagamento após reiniciar o processo. A versão instalada de Starlette emite um aviso de depreciação do adaptador httpx do TestClient; os testes passam e a dependência está limitada ao desenvolvimento.
+
+**Origem: Configuração dinâmica de falhas e atrasos.**
+
+Validação da etapa 7: 51 testes aprovados (40 anteriores + 11 novos). Verificados validação, NaN/Infinity, imutabilidade, reposição, isolamento, reinicialização do estado, atualizações concorrentes, ausência de escrita SQLite e pagamentos preservados. Uvicorn real confirmou substituição/reposição 200, erros 422 e pagamentos ainda sem falhas/atrasos. O processo temporário foi encerrado.
+
+**Origem: Configuração dinâmica de falhas e atrasos.**
+
+Validação da etapa 8: 63 testes aprovados (51 anteriores + 12 novos), incluindo limites de probabilidade, histórico FAILED, conflito após falha, recuperação de sucesso sem sorteio, erro ao guardar FAILED, snapshot fixo durante gravação, concorrência e OpenAPI. Uvicorn real confirmou 100% → 500/FAILED, reposição zero → 201/SUCCESS para a mesma compra, regresso a 100% → 200 original, conflito 409 e histórico com FAILED/SUCCESS. Processo temporário encerrado.
+
+**Origem: Configuração dinâmica de falhas e atrasos.**
+
+Validação da etapa 9: 75 testes aprovados (63 anteriores + 12 novos). Verificados atrasos zero/positivo/fracionário, SUCCESS/FAILED, timestamp após espera, cancelamento, reposição durante tentativa, compras independentes, configuração responsiva e ausência de transação durante a espera. Uvicorn real: SUCCESS com atraso 10 s demorou 10,047 s; após reposição zero, nova compra 0,031 s; sucesso recuperado com taxa 100% e atraso 10 s configurados 0,032 s; FAILED com atraso 0,2 s demorou 0,250 s. São medições locais, não garantias de latência. O servidor temporário foi encerrado e a base temporária removida.
+
+**Origem: Métricas HTTP — etapa 10.**
+
+Validação: 89 testes aprovados (75 anteriores + 14 novos). Incluem cada status, duplicados, erros técnicos/simulados, cancelamentos antes/depois de início, erro inesperado, exclusões, redirecionamento, concorrência, scraping durante atraso e isolamento. Uvicorn real confirmou os códigos 200/201/409/422/500 com um incremento em cada série, Content-Type correto e scraping/configuração sem alteração do contador. Processo temporário encerrado e base temporária removida.
+
+**Origem: Duração dos pedidos — etapa 11.**
+
+Validação da etapa 11: 99 testes aprovados (89 anteriores + 10 novos), com relógio controlado e sem esperas reais longas na suite. Cobrem buckets/labels, soma/contagem, códigos HTTP, exclusões, erro técnico/inesperado, concorrência, atraso artificial, espera por lock, scraping durante espera, isolamento e cancelamentos. Uvicorn real com atraso 0,2 s observou SUCCESS em 0,219774 s e FAILED em 0,222743 s; _count=2 e _sum=0,442517 s, alinhados com o Counter e com buckets cumulativos. Reposição e scraping não alteraram as observações. São medições locais, não garantias de latência. Servidor temporário encerrado e base temporária removida.
+
+**Origem: Executar em contentor — etapa 12.**
+
+Validação concluída em 18/11/2026: imagem ticketmei-payment:local construída após o utilizador desligar o Kubernetes que esgotava a memória. Os 99 testes locais passaram. No contentor: Python 3.13.18, UID/GID 10001, volume novo gravável sem correção manual, HEALTHCHECK healthy e endpoints disponíveis. Imagem sem .venv, testes, dados locais ou httpx de desenvolvimento. Confirmados 201/200/409/422, falha simulada 500 e recuperação após reposição. Um atraso de 1 s demorou 1,031 s mantendo configuração e scraping responsivos. Counter e Histogram registaram sete pedidos. Após remover e recriar o contentor no mesmo volume, recuperou o pagamento original com 200; métricas e configuração reiniciaram a zero. Contentores e volume temporários removidos, imagem local mantida. A etapa 12 está concluída; integração em Compose/Kubernetes e publicação ainda não foram realizadas.
+
+**Origem: Próximas etapas.**
+
+Validação da etapa 6: 40 testes aprovados (os 29 anteriores e 11 de concorrência/cancelamento). Os testes usam eventos para controlar a ordem, incluindo cancelamentos repetidos durante gravação, limpeza de locks, compras independentes e um histórico FAILED preparado diretamente na base. Uvicorn real confirmou 20 pedidos simultâneos: um 201, dezanove 200, corpos idênticos e uma única tentativa guardada; conflito 409 e recuperação após reinício também confirmados. Os processos temporários foram encerrados.
 
 ## Utilização de IA
 
@@ -554,9 +955,11 @@ O enunciado permite a utilização de ferramentas de IA, desde que identificadas
 
 | Ferramenta | Utilização |
 |---|---|
-| OpenAI Codex | Apoio ao desenvolvimento e à validação do Catalog e do Notification, e aos respetivos manifestos Kubernetes e à documentação |
+| OpenAI Codex | Apoio ao desenvolvimento e à validação de Catalog, Notification e Payment (API, SQLite, idempotência, falhas, métricas, testes e contentor), aos manifestos anteriores e à preparação documental das integrações e do teste de carga; sem execução do novo ensaio k6 |
 | GitHub Copilot | Coautor dos commits automáticos de atualização das imagens em `k8s/` |
 | Claude Code | Análise da conformidade com o enunciado, importação do dashboard RabbitMQ-Overview, desenvolcimento dos testes k6 e documentação |
+
+OpenAI Codex apoiou a criação da estrutura FastAPI, modelos, validações, endpoint, persistência SQLite, testes, documentação e verificações locais das etapas 3–12. Também apoiou os roteiros das etapas 13.1–16.1 e a atualização dos READMEs; não executou o ensaio de carga nesta preparação.
 
 ## Autores
 
