@@ -40,6 +40,8 @@ spec:
               value: "10.00"
             - name: ORDER_DATABASE_PATH
               value: /var/lib/order/orders.db
+            - name: PAYMENT_URL
+              value: http://payment:8004
           resources:
             requests:
               cpu: 100m
