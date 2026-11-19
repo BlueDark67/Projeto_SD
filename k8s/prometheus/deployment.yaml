@@ -15,7 +15,7 @@ spec:
       labels:
         app: prometheus
       annotations:
-        config-version: "1"
+        config-version: "2"
     spec:
       serviceAccountName: prometheus
       securityContext:
