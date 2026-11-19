@@ -143,7 +143,13 @@ data:
     1,\r\n        \"datasource\": {\r\n          \"type\": \"grafana\",\r\n          \"uid\":
     \"-- Grafana --\"\r\n        },\r\n        \"enable\": true,\r\n        \"hide\":
     true,\r\n        \"iconColor\": \"rgba(0, 211, 255, 1)\",\r\n        \"name\":
-    \"Annotations & Alerts\",\r\n        \"type\": \"dashboard\"\r\n      }\r\n    ]\r\n
+    \"Annotations & Alerts\",\r\n        \"type\": \"dashboard\"\r\n      },\r\n      {\r\n
+    \       \"datasource\": {\r\n          \"type\": \"prometheus\",\r\n          \"uid\":
+    \"prometheus\"\r\n        },\r\n        \"enable\": true,\r\n        \"hide\":
+    false,\r\n        \"iconColor\": \"rgba(242, 73, 92, 0.25)\",\r\n        \"name\":
+    \"Circuito OPEN\",\r\n        \"expr\": \"max(circuit_breaker_state) == 1\",\r\n
+    \       \"step\": \"5s\",\r\n        \"titleFormat\": \"Circuit Breaker OPEN\",\r\n
+    \       \"textFormat\": \"Order → Payment em fail-fast\"\r\n      }\r\n    ]\r\n
     \ },\r\n  \"editable\": true,\r\n  \"graphTooltip\": 0,\r\n  \"panels\": [\r\n
     \   {\r\n      \"datasource\": {\"type\": \"prometheus\", \"uid\": \"prometheus\"},\r\n
     \     \"fieldConfig\": {\"defaults\": {\"unit\": \"reqps\"}, \"overrides\": []},\r\n
@@ -245,11 +251,258 @@ data:
     \"code\", \"expr\": \"rabbitmq_detailed_queue_messages_unacked{queue=\\\"order_created\\\",vhost=\\\"/\\\"}\",
     \"legendFormat\": \"Não confirmadas\", \"range\": true, \"refId\": \"C\"}\r\n
     \     ],\r\n      \"title\": \"Mensagens na fila order_created\",\r\n      \"type\":
-    \"timeseries\"\r\n    }\r\n  ],\r\n  \"refresh\": \"5s\",\r\n  \"schemaVersion\":
-    39,\r\n  \"tags\": [\"ticketmei\", \"phase-2\"],\r\n  \"time\": {\"from\": \"now-1h\",
-    \"to\": \"now\"},\r\n  \"timepicker\": {},\r\n  \"timezone\": \"browser\",\r\n
-    \ \"title\": \"TicketMEI Metrics\",\r\n  \"uid\": \"ticketmei-phase1\",\r\n  \"version\":
-    4,\r\n  \"weekStart\": \"\"\r\n}\r\n"
+    \"timeseries\"\r\n    },\r\n    {\r\n      \"type\": \"row\",\r\n      \"id\":
+    100,\r\n      \"title\": \"Payment e Circuit Breaker\",\r\n      \"collapsed\":
+    false,\r\n      \"panels\": [],\r\n      \"gridPos\": {\r\n        \"x\": 0,\r\n
+    \       \"y\": 32,\r\n        \"w\": 24,\r\n        \"h\": 1\r\n      }\r\n    },\r\n
+    \   {\r\n      \"datasource\": {\r\n        \"type\": \"prometheus\",\r\n        \"uid\":
+    \"prometheus\"\r\n      },\r\n      \"id\": 101,\r\n      \"type\": \"stat\",\r\n
+    \     \"title\": \"Estado atual do Circuit Breaker\",\r\n      \"description\":
+    \"circuit_breaker_state do Order: 0=CLOSED, 1=OPEN, 2=HALF-OPEN.\",\r\n      \"gridPos\":
+    {\r\n        \"x\": 0,\r\n        \"y\": 33,\r\n        \"w\": 6,\r\n        \"h\":
+    8\r\n      },\r\n      \"fieldConfig\": {\r\n        \"defaults\": {\r\n          \"mappings\":
+    [\r\n            {\r\n              \"type\": \"value\",\r\n              \"options\":
+    {\r\n                \"0\": {\r\n                  \"text\": \"CLOSED\",\r\n                  \"color\":
+    \"green\",\r\n                  \"index\": 0\r\n                },\r\n                \"1\":
+    {\r\n                  \"text\": \"OPEN\",\r\n                  \"color\": \"red\",\r\n
+    \                 \"index\": 1\r\n                },\r\n                \"2\":
+    {\r\n                  \"text\": \"HALF-OPEN\",\r\n                  \"color\":
+    \"yellow\",\r\n                  \"index\": 2\r\n                }\r\n              }\r\n
+    \           }\r\n          ],\r\n          \"noValue\": \"Sem dados\",\r\n          \"color\":
+    {\r\n            \"mode\": \"thresholds\"\r\n          },\r\n          \"thresholds\":
+    {\r\n            \"mode\": \"absolute\",\r\n            \"steps\": [\r\n              {\r\n
+    \               \"color\": \"green\",\r\n                \"value\": null\r\n              },\r\n
+    \             {\r\n                \"color\": \"red\",\r\n                \"value\":
+    1\r\n              },\r\n              {\r\n                \"color\": \"yellow\",\r\n
+    \               \"value\": 2\r\n              }\r\n            ]\r\n          }\r\n
+    \       },\r\n        \"overrides\": []\r\n      },\r\n      \"options\": {\r\n
+    \       \"colorMode\": \"background\",\r\n        \"graphMode\": \"none\",\r\n
+    \       \"justifyMode\": \"center\",\r\n        \"textMode\": \"value\",\r\n        \"reduceOptions\":
+    {\r\n          \"calcs\": [\r\n            \"lastNotNull\"\r\n          ],\r\n
+    \         \"fields\": \"\",\r\n          \"values\": false\r\n        }\r\n      },\r\n
+    \     \"targets\": [\r\n        {\r\n          \"datasource\": {\r\n            \"type\":
+    \"prometheus\",\r\n            \"uid\": \"prometheus\"\r\n          },\r\n          \"editorMode\":
+    \"code\",\r\n          \"expr\": \"max(circuit_breaker_state)\",\r\n          \"legendFormat\":
+    \"Estado\",\r\n          \"range\": true,\r\n          \"refId\": \"A\"\r\n        }\r\n
+    \     ]\r\n    },\r\n    {\r\n      \"datasource\": {\r\n        \"type\": \"prometheus\",\r\n
+    \       \"uid\": \"prometheus\"\r\n      },\r\n      \"id\": 102,\r\n      \"type\":
+    \"state-timeline\",\r\n      \"title\": \"Histórico do estado do Circuit Breaker\",\r\n
+    \     \"description\": \"Transições CLOSED → OPEN → HALF-OPEN → CLOSED ao longo
+    do tempo.\",\r\n      \"gridPos\": {\r\n        \"x\": 6,\r\n        \"y\": 33,\r\n
+    \       \"w\": 18,\r\n        \"h\": 8\r\n      },\r\n      \"fieldConfig\": {\r\n
+    \       \"defaults\": {\r\n          \"mappings\": [\r\n            {\r\n              \"type\":
+    \"value\",\r\n              \"options\": {\r\n                \"0\": {\r\n                  \"text\":
+    \"CLOSED\",\r\n                  \"color\": \"green\",\r\n                  \"index\":
+    0\r\n                },\r\n                \"1\": {\r\n                  \"text\":
+    \"OPEN\",\r\n                  \"color\": \"red\",\r\n                  \"index\":
+    1\r\n                },\r\n                \"2\": {\r\n                  \"text\":
+    \"HALF-OPEN\",\r\n                  \"color\": \"yellow\",\r\n                  \"index\":
+    2\r\n                }\r\n              }\r\n            }\r\n          ],\r\n
+    \         \"color\": {\r\n            \"mode\": \"thresholds\"\r\n          },\r\n
+    \         \"thresholds\": {\r\n            \"mode\": \"absolute\",\r\n            \"steps\":
+    [\r\n              {\r\n                \"color\": \"green\",\r\n                \"value\":
+    null\r\n              },\r\n              {\r\n                \"color\": \"red\",\r\n
+    \               \"value\": 1\r\n              },\r\n              {\r\n                \"color\":
+    \"yellow\",\r\n                \"value\": 2\r\n              }\r\n            ]\r\n
+    \         },\r\n          \"custom\": {\r\n            \"fillOpacity\": 80,\r\n
+    \           \"lineWidth\": 0\r\n          }\r\n        },\r\n        \"overrides\":
+    []\r\n      },\r\n      \"options\": {\r\n        \"showValue\": \"auto\",\r\n
+    \       \"mergeValues\": true,\r\n        \"rowHeight\": 0.8,\r\n        \"legend\":
+    {\r\n          \"displayMode\": \"list\",\r\n          \"placement\": \"bottom\",\r\n
+    \         \"showLegend\": false\r\n        },\r\n        \"tooltip\": {\r\n          \"mode\":
+    \"single\",\r\n          \"sort\": \"none\"\r\n        }\r\n      },\r\n      \"targets\":
+    [\r\n        {\r\n          \"datasource\": {\r\n            \"type\": \"prometheus\",\r\n
+    \           \"uid\": \"prometheus\"\r\n          },\r\n          \"editorMode\":
+    \"code\",\r\n          \"expr\": \"max(circuit_breaker_state)\",\r\n          \"legendFormat\":
+    \"Circuit Breaker\",\r\n          \"range\": true,\r\n          \"refId\": \"A\"\r\n
+    \       }\r\n      ]\r\n    },\r\n    {\r\n      \"datasource\": {\r\n        \"type\":
+    \"prometheus\",\r\n        \"uid\": \"prometheus\"\r\n      },\r\n      \"id\":
+    103,\r\n      \"type\": \"timeseries\",\r\n      \"title\": \"Pedidos de pagamento
+    por segundo\",\r\n      \"description\": \"POST /payments recebidos pelo Payment,
+    total e por código HTTP.\",\r\n      \"gridPos\": {\r\n        \"x\": 0,\r\n        \"y\":
+    41,\r\n        \"w\": 12,\r\n        \"h\": 8\r\n      },\r\n      \"fieldConfig\":
+    {\r\n        \"defaults\": {\r\n          \"unit\": \"reqps\",\r\n          \"custom\":
+    {\r\n            \"fillOpacity\": 10,\r\n            \"showPoints\": \"never\"\r\n
+    \         }\r\n        },\r\n        \"overrides\": []\r\n      },\r\n      \"options\":
+    {\r\n        \"legend\": {\r\n          \"displayMode\": \"list\",\r\n          \"placement\":
+    \"bottom\",\r\n          \"showLegend\": true\r\n        },\r\n        \"tooltip\":
+    {\r\n          \"mode\": \"multi\",\r\n          \"sort\": \"none\"\r\n        }\r\n
+    \     },\r\n      \"targets\": [\r\n        {\r\n          \"datasource\": {\r\n
+    \           \"type\": \"prometheus\",\r\n            \"uid\": \"prometheus\"\r\n
+    \         },\r\n          \"editorMode\": \"code\",\r\n          \"expr\": \"sum(rate(payment_requests_total[1m]))\",\r\n
+    \         \"legendFormat\": \"Total\",\r\n          \"range\": true,\r\n          \"refId\":
+    \"A\"\r\n        },\r\n        {\r\n          \"datasource\": {\r\n            \"type\":
+    \"prometheus\",\r\n            \"uid\": \"prometheus\"\r\n          },\r\n          \"editorMode\":
+    \"code\",\r\n          \"expr\": \"sum by (http_status) (rate(payment_requests_total[1m]))\",\r\n
+    \         \"legendFormat\": \"HTTP {{http_status}}\",\r\n          \"range\":
+    true,\r\n          \"refId\": \"B\"\r\n        }\r\n      ]\r\n    },\r\n    {\r\n
+    \     \"datasource\": {\r\n        \"type\": \"prometheus\",\r\n        \"uid\":
+    \"prometheus\"\r\n      },\r\n      \"id\": 104,\r\n      \"type\": \"timeseries\",\r\n
+    \     \"title\": \"Taxa de sucesso e falha dos pagamentos\",\r\n      \"description\":
+    \"Fração de POST /payments com SUCCESS (200/201) e FAILED (500). Pedidos inválidos
+    (409/422) não entram em nenhuma das séries.\",\r\n      \"gridPos\": {\r\n        \"x\":
+    12,\r\n        \"y\": 41,\r\n        \"w\": 12,\r\n        \"h\": 8\r\n      },\r\n
+    \     \"fieldConfig\": {\r\n        \"defaults\": {\r\n          \"unit\": \"percentunit\",\r\n
+    \         \"custom\": {\r\n            \"fillOpacity\": 10,\r\n            \"showPoints\":
+    \"never\"\r\n          },\r\n          \"min\": 0,\r\n          \"max\": 1\r\n
+    \       },\r\n        \"overrides\": [\r\n          {\r\n            \"matcher\":
+    {\r\n              \"id\": \"byName\",\r\n              \"options\": \"Sucesso
+    (2xx)\"\r\n            },\r\n            \"properties\": [\r\n              {\r\n
+    \               \"id\": \"color\",\r\n                \"value\": {\r\n                  \"mode\":
+    \"fixed\",\r\n                  \"fixedColor\": \"green\"\r\n                }\r\n
+    \             }\r\n            ]\r\n          },\r\n          {\r\n            \"matcher\":
+    {\r\n              \"id\": \"byName\",\r\n              \"options\": \"Falha (5xx)\"\r\n
+    \           },\r\n            \"properties\": [\r\n              {\r\n                \"id\":
+    \"color\",\r\n                \"value\": {\r\n                  \"mode\": \"fixed\",\r\n
+    \                 \"fixedColor\": \"red\"\r\n                }\r\n              }\r\n
+    \           ]\r\n          }\r\n        ]\r\n      },\r\n      \"options\": {\r\n
+    \       \"legend\": {\r\n          \"displayMode\": \"list\",\r\n          \"placement\":
+    \"bottom\",\r\n          \"showLegend\": true\r\n        },\r\n        \"tooltip\":
+    {\r\n          \"mode\": \"multi\",\r\n          \"sort\": \"none\"\r\n        }\r\n
+    \     },\r\n      \"targets\": [\r\n        {\r\n          \"datasource\": {\r\n
+    \           \"type\": \"prometheus\",\r\n            \"uid\": \"prometheus\"\r\n
+    \         },\r\n          \"editorMode\": \"code\",\r\n          \"expr\": \"(sum(rate(payment_requests_total{http_status=~\\\"2..\\\"}[1m]))
+    or vector(0)) / clamp_min(sum(rate(payment_requests_total[1m])), 1e-9)\",\r\n
+    \         \"legendFormat\": \"Sucesso (2xx)\",\r\n          \"range\": true,\r\n
+    \         \"refId\": \"A\"\r\n        },\r\n        {\r\n          \"datasource\":
+    {\r\n            \"type\": \"prometheus\",\r\n            \"uid\": \"prometheus\"\r\n
+    \         },\r\n          \"editorMode\": \"code\",\r\n          \"expr\": \"(sum(rate(payment_requests_total{http_status=~\\\"5..\\\"}[1m]))
+    or vector(0)) / clamp_min(sum(rate(payment_requests_total[1m])), 1e-9)\",\r\n
+    \         \"legendFormat\": \"Falha (5xx)\",\r\n          \"range\": true,\r\n
+    \         \"refId\": \"B\"\r\n        }\r\n      ]\r\n    },\r\n    {\r\n      \"datasource\":
+    {\r\n        \"type\": \"prometheus\",\r\n        \"uid\": \"prometheus\"\r\n
+    \     },\r\n      \"id\": 105,\r\n      \"type\": \"timeseries\",\r\n      \"title\":
+    \"Duração do processamento dos pagamentos\",\r\n      \"description\": \"payment_processing_duration_seconds;
+    inclui o atraso injetado por configure-faults.\",\r\n      \"gridPos\": {\r\n
+    \       \"x\": 0,\r\n        \"y\": 49,\r\n        \"w\": 12,\r\n        \"h\":
+    8\r\n      },\r\n      \"fieldConfig\": {\r\n        \"defaults\": {\r\n          \"unit\":
+    \"s\",\r\n          \"custom\": {\r\n            \"fillOpacity\": 10,\r\n            \"showPoints\":
+    \"never\"\r\n          }\r\n        },\r\n        \"overrides\": []\r\n      },\r\n
+    \     \"options\": {\r\n        \"legend\": {\r\n          \"displayMode\": \"list\",\r\n
+    \         \"placement\": \"bottom\",\r\n          \"showLegend\": true\r\n        },\r\n
+    \       \"tooltip\": {\r\n          \"mode\": \"multi\",\r\n          \"sort\":
+    \"none\"\r\n        }\r\n      },\r\n      \"targets\": [\r\n        {\r\n          \"datasource\":
+    {\r\n            \"type\": \"prometheus\",\r\n            \"uid\": \"prometheus\"\r\n
+    \         },\r\n          \"editorMode\": \"code\",\r\n          \"expr\": \"histogram_quantile(0.50,
+    sum by (le) (rate(payment_processing_duration_seconds_bucket[1m])))\",\r\n          \"legendFormat\":
+    \"p50\",\r\n          \"range\": true,\r\n          \"refId\": \"A\"\r\n        },\r\n
+    \       {\r\n          \"datasource\": {\r\n            \"type\": \"prometheus\",\r\n
+    \           \"uid\": \"prometheus\"\r\n          },\r\n          \"editorMode\":
+    \"code\",\r\n          \"expr\": \"histogram_quantile(0.95, sum by (le) (rate(payment_processing_duration_seconds_bucket[1m])))\",\r\n
+    \         \"legendFormat\": \"p95\",\r\n          \"range\": true,\r\n          \"refId\":
+    \"B\"\r\n        },\r\n        {\r\n          \"datasource\": {\r\n            \"type\":
+    \"prometheus\",\r\n            \"uid\": \"prometheus\"\r\n          },\r\n          \"editorMode\":
+    \"code\",\r\n          \"expr\": \"histogram_quantile(0.99, sum by (le) (rate(payment_processing_duration_seconds_bucket[1m])))\",\r\n
+    \         \"legendFormat\": \"p99\",\r\n          \"range\": true,\r\n          \"refId\":
+    \"C\"\r\n        },\r\n        {\r\n          \"datasource\": {\r\n            \"type\":
+    \"prometheus\",\r\n            \"uid\": \"prometheus\"\r\n          },\r\n          \"editorMode\":
+    \"code\",\r\n          \"expr\": \"sum(rate(payment_processing_duration_seconds_sum[1m]))
+    / clamp_min(sum(rate(payment_processing_duration_seconds_count[1m])), 1e-9)\",\r\n
+    \         \"legendFormat\": \"Média\",\r\n          \"range\": true,\r\n          \"refId\":
+    \"D\"\r\n        }\r\n      ]\r\n    },\r\n    {\r\n      \"datasource\": {\r\n
+    \       \"type\": \"prometheus\",\r\n        \"uid\": \"prometheus\"\r\n      },\r\n
+    \     \"id\": 106,\r\n      \"type\": \"stat\",\r\n      \"title\": \"Fallbacks
+    executados\",\r\n      \"description\": \"circuit_breaker_fallbacks_total no intervalo
+    selecionado do dashboard.\",\r\n      \"gridPos\": {\r\n        \"x\": 12,\r\n
+    \       \"y\": 49,\r\n        \"w\": 4,\r\n        \"h\": 8\r\n      },\r\n      \"fieldConfig\":
+    {\r\n        \"defaults\": {\r\n          \"unit\": \"short\",\r\n          \"decimals\":
+    0,\r\n          \"noValue\": \"0\",\r\n          \"color\": {\r\n            \"mode\":
+    \"fixed\",\r\n            \"fixedColor\": \"orange\"\r\n          }\r\n        },\r\n
+    \       \"overrides\": []\r\n      },\r\n      \"options\": {\r\n        \"colorMode\":
+    \"value\",\r\n        \"graphMode\": \"area\",\r\n        \"justifyMode\": \"center\",\r\n
+    \       \"textMode\": \"value\",\r\n        \"reduceOptions\": {\r\n          \"calcs\":
+    [\r\n            \"lastNotNull\"\r\n          ],\r\n          \"fields\": \"\",\r\n
+    \         \"values\": false\r\n        }\r\n      },\r\n      \"targets\": [\r\n
+    \       {\r\n          \"datasource\": {\r\n            \"type\": \"prometheus\",\r\n
+    \           \"uid\": \"prometheus\"\r\n          },\r\n          \"editorMode\":
+    \"code\",\r\n          \"expr\": \"sum(increase(circuit_breaker_fallbacks_total[$__range]))\",\r\n
+    \         \"legendFormat\": \"Fallbacks\",\r\n          \"range\": false,\r\n
+    \         \"refId\": \"A\",\r\n          \"instant\": true\r\n        }\r\n      ]\r\n
+    \   },\r\n    {\r\n      \"datasource\": {\r\n        \"type\": \"prometheus\",\r\n
+    \       \"uid\": \"prometheus\"\r\n      },\r\n      \"id\": 107,\r\n      \"type\":
+    \"timeseries\",\r\n      \"title\": \"Fallbacks por segundo\",\r\n      \"description\":
+    \"Pedidos respondidos com fallback (503) sem chamar o Payment.\",\r\n      \"gridPos\":
+    {\r\n        \"x\": 16,\r\n        \"y\": 49,\r\n        \"w\": 8,\r\n        \"h\":
+    8\r\n      },\r\n      \"fieldConfig\": {\r\n        \"defaults\": {\r\n          \"unit\":
+    \"ops\",\r\n          \"custom\": {\r\n            \"fillOpacity\": 10,\r\n            \"showPoints\":
+    \"never\"\r\n          },\r\n          \"color\": {\r\n            \"mode\": \"fixed\",\r\n
+    \           \"fixedColor\": \"orange\"\r\n          }\r\n        },\r\n        \"overrides\":
+    []\r\n      },\r\n      \"options\": {\r\n        \"legend\": {\r\n          \"displayMode\":
+    \"list\",\r\n          \"placement\": \"bottom\",\r\n          \"showLegend\":
+    true\r\n        },\r\n        \"tooltip\": {\r\n          \"mode\": \"multi\",\r\n
+    \         \"sort\": \"none\"\r\n        }\r\n      },\r\n      \"targets\": [\r\n
+    \       {\r\n          \"datasource\": {\r\n            \"type\": \"prometheus\",\r\n
+    \           \"uid\": \"prometheus\"\r\n          },\r\n          \"editorMode\":
+    \"code\",\r\n          \"expr\": \"sum(rate(circuit_breaker_fallbacks_total[1m]))\",\r\n
+    \         \"legendFormat\": \"Fallbacks/s\",\r\n          \"range\": true,\r\n
+    \         \"refId\": \"A\"\r\n        }\r\n      ]\r\n    },\r\n    {\r\n      \"datasource\":
+    {\r\n        \"type\": \"prometheus\",\r\n        \"uid\": \"prometheus\"\r\n
+    \     },\r\n      \"id\": 108,\r\n      \"type\": \"timeseries\",\r\n      \"title\":
+    \"Latência dos pedidos antes e depois da abertura do circuito\",\r\n      \"description\":
+    \"Latência do Order (POST /orders) e do Payment, com o estado do circuito no eixo
+    direito. Com o circuito OPEN a latência do Order deve cair (fail-fast) enquanto
+    o Payment continua lento. As zonas vermelhas marcam os períodos com o circuito
+    OPEN.\",\r\n      \"gridPos\": {\r\n        \"x\": 0,\r\n        \"y\": 57,\r\n
+    \       \"w\": 24,\r\n        \"h\": 10\r\n      },\r\n      \"fieldConfig\":
+    {\r\n        \"defaults\": {\r\n          \"unit\": \"s\",\r\n          \"custom\":
+    {\r\n            \"fillOpacity\": 10,\r\n            \"showPoints\": \"never\"\r\n
+    \         }\r\n        },\r\n        \"overrides\": [\r\n          {\r\n            \"matcher\":
+    {\r\n              \"id\": \"byName\",\r\n              \"options\": \"Estado
+    do circuito\"\r\n            },\r\n            \"properties\": [\r\n              {\r\n
+    \               \"id\": \"unit\",\r\n                \"value\": \"none\"\r\n              },\r\n
+    \             {\r\n                \"id\": \"min\",\r\n                \"value\":
+    0\r\n              },\r\n              {\r\n                \"id\": \"max\",\r\n
+    \               \"value\": 2\r\n              },\r\n              {\r\n                \"id\":
+    \"decimals\",\r\n                \"value\": 0\r\n              },\r\n              {\r\n
+    \               \"id\": \"mappings\",\r\n                \"value\": [\r\n                  {\r\n
+    \                   \"type\": \"value\",\r\n                    \"options\": {\r\n
+    \                     \"0\": {\r\n                        \"text\": \"CLOSED\",\r\n
+    \                       \"color\": \"green\",\r\n                        \"index\":
+    0\r\n                      },\r\n                      \"1\": {\r\n                        \"text\":
+    \"OPEN\",\r\n                        \"color\": \"red\",\r\n                        \"index\":
+    1\r\n                      },\r\n                      \"2\": {\r\n                        \"text\":
+    \"HALF-OPEN\",\r\n                        \"color\": \"yellow\",\r\n                        \"index\":
+    2\r\n                      }\r\n                    }\r\n                  }\r\n
+    \               ]\r\n              },\r\n              {\r\n                \"id\":
+    \"custom.axisPlacement\",\r\n                \"value\": \"right\"\r\n              },\r\n
+    \             {\r\n                \"id\": \"custom.axisLabel\",\r\n                \"value\":
+    \"Circuito (0=CLOSED, 1=OPEN, 2=HALF-OPEN)\"\r\n              },\r\n              {\r\n
+    \               \"id\": \"custom.lineInterpolation\",\r\n                \"value\":
+    \"stepAfter\"\r\n              },\r\n              {\r\n                \"id\":
+    \"custom.fillOpacity\",\r\n                \"value\": 0\r\n              },\r\n
+    \             {\r\n                \"id\": \"custom.lineStyle\",\r\n                \"value\":
+    {\r\n                  \"fill\": \"dash\",\r\n                  \"dash\": [\r\n
+    \                   10,\r\n                    10\r\n                  ]\r\n                }\r\n
+    \             },\r\n              {\r\n                \"id\": \"color\",\r\n
+    \               \"value\": {\r\n                  \"mode\": \"fixed\",\r\n                  \"fixedColor\":
+    \"red\"\r\n                }\r\n              }\r\n            ]\r\n          }\r\n
+    \       ]\r\n      },\r\n      \"options\": {\r\n        \"legend\": {\r\n          \"displayMode\":
+    \"list\",\r\n          \"placement\": \"bottom\",\r\n          \"showLegend\":
+    true\r\n        },\r\n        \"tooltip\": {\r\n          \"mode\": \"multi\",\r\n
+    \         \"sort\": \"none\"\r\n        }\r\n      },\r\n      \"targets\": [\r\n
+    \       {\r\n          \"datasource\": {\r\n            \"type\": \"prometheus\",\r\n
+    \           \"uid\": \"prometheus\"\r\n          },\r\n          \"editorMode\":
+    \"code\",\r\n          \"expr\": \"histogram_quantile(0.95, sum by (le) (rate(order_request_duration_seconds_bucket{endpoint=\\\"/orders\\\"}[1m])))\",\r\n
+    \         \"legendFormat\": \"POST /orders p95\",\r\n          \"range\": true,\r\n
+    \         \"refId\": \"A\"\r\n        },\r\n        {\r\n          \"datasource\":
+    {\r\n            \"type\": \"prometheus\",\r\n            \"uid\": \"prometheus\"\r\n
+    \         },\r\n          \"editorMode\": \"code\",\r\n          \"expr\": \"histogram_quantile(0.50,
+    sum by (le) (rate(order_request_duration_seconds_bucket{endpoint=\\\"/orders\\\"}[1m])))\",\r\n
+    \         \"legendFormat\": \"POST /orders p50\",\r\n          \"range\": true,\r\n
+    \         \"refId\": \"B\"\r\n        },\r\n        {\r\n          \"datasource\":
+    {\r\n            \"type\": \"prometheus\",\r\n            \"uid\": \"prometheus\"\r\n
+    \         },\r\n          \"editorMode\": \"code\",\r\n          \"expr\": \"histogram_quantile(0.95,
+    sum by (le) (rate(payment_processing_duration_seconds_bucket[1m])))\",\r\n          \"legendFormat\":
+    \"Payment p95\",\r\n          \"range\": true,\r\n          \"refId\": \"C\"\r\n
+    \       },\r\n        {\r\n          \"datasource\": {\r\n            \"type\":
+    \"prometheus\",\r\n            \"uid\": \"prometheus\"\r\n          },\r\n          \"editorMode\":
+    \"code\",\r\n          \"expr\": \"max(circuit_breaker_state)\",\r\n          \"legendFormat\":
+    \"Estado do circuito\",\r\n          \"range\": true,\r\n          \"refId\":
+    \"D\"\r\n        }\r\n      ]\r\n    }\r\n  ],\r\n  \"refresh\": \"5s\",\r\n  \"schemaVersion\":
+    39,\r\n  \"tags\": [\"circuit-breaker\", \"payment\", \"phase-2\", \"ticketmei\"],\r\n
+    \ \"time\": {\"from\": \"now-1h\", \"to\": \"now\"},\r\n  \"timepicker\": {},\r\n
+    \ \"timezone\": \"browser\",\r\n  \"title\": \"TicketMEI Metrics\",\r\n  \"uid\":
+    \"ticketmei-phase1\",\r\n  \"version\": 5,\r\n  \"weekStart\": \"\"\r\n}\r\n"
 kind: ConfigMap
 metadata:
   name: grafana-dashboards
