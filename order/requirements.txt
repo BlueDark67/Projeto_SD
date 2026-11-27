@@ -5,3 +5,4 @@ pydantic>=2,<3
 prometheus-client
 aio-pika
 email-validator
+httpx>=0.27,<1.0

@@ -1,57 +1,98 @@
+
 from unittest.mock import AsyncMock, patch
+
+import httpx
+import pytest
 
 from fastapi.testclient import TestClient
 
 import storage
+
 from main import app
 from models.order import OrderStatus
-from storage import delete_order, get_all_orders, get_order
+from storage import get_all_orders, get_order
 
 
 client = TestClient(app)
 
 
-def test_order_failed_when_rabbitmq_unavailable(tmp_path, monkeypatch):
-    monkeypatch.setattr(storage, "DATABASE_PATH", str(tmp_path / "orders.db"))
-    existing_orders = {order.order_id for order in get_all_orders()}
+def test_confirmed_order_when_rabbitmq_unavailable(
+    tmp_path,
+    monkeypatch,
+):
+    monkeypatch.setattr(
+        storage,
+        "DATABASE_PATH",
+        str(tmp_path / "orders.db"),
+    )
+
+    existing_orders = {
+        order.order_id
+        for order in get_all_orders()
+    }
 
     order_data = {
         "event_id": 1,
         "quantity": 2,
-        "email": "teste@example.com"
+        "email": "teste@example.com",
     }
 
-    # Simular falha na publicacao do evento
-    with patch(
-        "main.publish_order_created",
-        new_callable=AsyncMock
-    ) as mock_publish:
+    payment_response = httpx.Response(
+        status_code=201,
+        json={
+            "status": "SUCCESS",
+        },
+        request=httpx.Request(
+            "POST",
+            "http://payment:8004/payments",
+        ),
+    )
 
-        mock_publish.side_effect = Exception(
+    with (
+        patch(
+            "main.process_payment",
+            new_callable=AsyncMock,
+        ) as mock_payment,
+        patch(
+            "services.outbox_dispatcher.publish_order_created",
+            new_callable=AsyncMock,
+        ) as mock_publish,
+    ):
+        mock_payment.return_value = payment_response
+
+        mock_publish.side_effect = RuntimeError(
             "RabbitMQ unavailable"
         )
 
         response = client.post(
             "/orders",
-            json=order_data
+            json=order_data,
         )
 
-    # Confirmar HTTP 503
     assert response.status_code == 503
 
-    new_order_ids = {
-        order.order_id for order in get_all_orders()
-    } - existing_orders
+    new_orders = {
+        order.order_id: order
+        for order in get_all_orders()
+        if order.order_id not in existing_orders
+    }
 
-    assert len(new_order_ids) == 1
+    assert len(new_orders) == 1
 
-    order_id = new_order_ids.pop()
+    order_id = next(iter(new_orders))
 
-    assert get_order(order_id).status == OrderStatus.FAILED
+    persisted_order = get_order(order_id)
 
-    # Confirmar que a mensagem de erro esta correta
+    assert persisted_order is not None
+
+    # O pagamento foi aprovado.
+    # A compra não pode ser marcada como FAILED.
+    assert persisted_order.status == OrderStatus.CONFIRMED
+
     assert response.json()["detail"] == (
-        "Message broker unavailable"
+        "Payment confirmed but "
+        "message publication failed"
     )
 
-    delete_order(order_id)
+    mock_payment.assert_awaited_once()
+    mock_publish.assert_awaited_once()

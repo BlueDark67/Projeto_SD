@@ -15,6 +15,16 @@ RABBITMQ_QUEUE = os.getenv(
     "order_created"
 )
 
+RABBITMQ_EXCHANGE = os.getenv(
+    "RABBITMQ_EXCHANGE",
+    "orders.exchange"
+)
+
+RABBITMQ_ROUTING_KEY = os.getenv(
+    "RABBITMQ_ROUTING_KEY",
+    "order.created"
+)
+
 
 async def publish_order_created(order):
     connection = await aio_pika.connect_robust(
@@ -23,30 +33,42 @@ async def publish_order_created(order):
 
     try:
         channel = await connection.channel(
-            publisher_confirms=True
+            publisher_confirms=True,
+            on_return_raises=True,
+        )
+
+        exchange = await channel.declare_exchange(
+            RABBITMQ_EXCHANGE,
+            aio_pika.ExchangeType.DIRECT,
+            durable=True,
         )
 
         queue = await channel.declare_queue(
             RABBITMQ_QUEUE,
-            durable=True
+            durable=True,
+        )
+
+        await queue.bind(
+            exchange,
+            routing_key=RABBITMQ_ROUTING_KEY,
         )
 
         event = {
             "type": "OrderCreated",
             "order_id": str(order.order_id),
-            "email": str(order.email)
+            "email": str(order.email),
         }
 
         message = aio_pika.Message(
             body=json.dumps(event).encode("utf-8"),
             content_type="application/json",
-            delivery_mode=aio_pika.DeliveryMode.PERSISTENT
+            delivery_mode=aio_pika.DeliveryMode.PERSISTENT,
         )
 
-        await channel.default_exchange.publish(
+        await exchange.publish(
             message,
-            routing_key=queue.name,
-            mandatory=True
+            routing_key=RABBITMQ_ROUTING_KEY,
+            mandatory=True,
         )
 
     finally:
