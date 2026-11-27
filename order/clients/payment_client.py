@@ -1,9 +1,12 @@
+
 import os
 
 from decimal import Decimal
 from uuid import UUID
 
 import httpx
+
+from monitoring.metrics import payment_client_requests_total
 
 
 PAYMENT_URL = os.getenv(
@@ -18,7 +21,7 @@ PAYMENT_TIMEOUT = float(
 
 async def create_payment(
     order_id: UUID,
-    amount: Decimal
+    amount: Decimal,
 ) -> httpx.Response:
 
     payload = {
@@ -29,9 +32,22 @@ async def create_payment(
     async with httpx.AsyncClient(
         timeout=PAYMENT_TIMEOUT
     ) as client:
-        response = await client.post(
-            f"{PAYMENT_URL}/payments",
-            json=payload
-        )
 
-    return response
+        try:
+            response = await client.post(
+                f"{PAYMENT_URL}/payments",
+                json=payload
+            )
+
+        except httpx.RequestError:
+            payment_client_requests_total.labels(
+                status="network_error"
+            ).inc()
+
+            raise
+
+        payment_client_requests_total.labels(
+            status=str(response.status_code)
+        ).inc()
+
+        return response

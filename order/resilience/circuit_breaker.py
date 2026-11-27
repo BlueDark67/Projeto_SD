@@ -6,6 +6,11 @@ import time
 from enum import IntEnum
 from typing import Awaitable, Callable, TypeVar
 
+from monitoring.metrics import (
+    circuit_breaker_state,
+    circuit_breaker_fallbacks_total,
+)
+
 
 T = TypeVar("T")
 
@@ -26,13 +31,22 @@ class CircuitBreaker:
         self,
         failure_threshold: int = 3,
         recovery_timeout: float = 15.0,
-        latency_threshold: float = 5.0
+        latency_threshold: float = 5.0,
     ):
         if failure_threshold < 1:
-            raise ValueError("failure_threshold must be positive")
+            raise ValueError(
+                "failure_threshold must be positive"
+            )
 
-        if recovery_timeout <= 0 or latency_threshold <= 0:
-            raise ValueError("Timeouts must be positive")
+        if recovery_timeout <= 0:
+            raise ValueError(
+                "recovery_timeout must be positive"
+            )
+
+        if latency_threshold <= 0:
+            raise ValueError(
+                "latency_threshold must be positive"
+            )
 
         self.failure_threshold = failure_threshold
         self.recovery_timeout = recovery_timeout
@@ -45,36 +59,78 @@ class CircuitBreaker:
         self.half_open_in_flight = False
         self.lock = asyncio.Lock()
 
-    def _open(self):
-        self.state = CircuitState.OPEN
+        circuit_breaker_state.set(
+            CircuitState.CLOSED.value
+        )
+
+    def _set_state(
+        self,
+        new_state: CircuitState,
+    ) -> None:
+
+        self.state = new_state
+
+        circuit_breaker_state.set(
+            new_state.value
+        )
+
+    def _open(self) -> None:
+
+        self._set_state(
+            CircuitState.OPEN
+        )
+
         self.opened_at = time.monotonic()
         self.failure_count = 0
         self.half_open_in_flight = False
 
+    def _close(self) -> None:
+
+        self._set_state(
+            CircuitState.CLOSED
+        )
+
+        self.failure_count = 0
+        self.half_open_in_flight = False
+
+    def _half_open(self) -> None:
+
+        self._set_state(
+            CircuitState.HALF_OPEN
+        )
+
+        self.half_open_in_flight = False
+
+    def _reject_request(self) -> None:
+
+        circuit_breaker_fallbacks_total.inc()
+
+        raise CircuitOpenError(
+            "Payment system unavailable, try again later"
+        )
+
     async def execute(
         self,
-        operation: Callable[[], Awaitable[T]]
+        operation: Callable[[], Awaitable[T]],
     ) -> T:
 
         async with self.lock:
+
             now = time.monotonic()
 
             if self.state == CircuitState.OPEN:
+
                 elapsed = now - self.opened_at
 
                 if elapsed < self.recovery_timeout:
-                    raise CircuitOpenError(
-                        "Payment system unavailable, try again later"
-                    )
+                    self._reject_request()
 
-                self.state = CircuitState.HALF_OPEN
-                self.half_open_in_flight = False
+                self._half_open()
 
             if self.state == CircuitState.HALF_OPEN:
+
                 if self.half_open_in_flight:
-                    raise CircuitOpenError(
-                        "Payment system unavailable, try again later"
-                    )
+                    self._reject_request()
 
                 self.half_open_in_flight = True
 
@@ -83,49 +139,84 @@ class CircuitBreaker:
         started_at = time.monotonic()
 
         try:
+
             result = await operation()
 
-            elapsed = time.monotonic() - started_at
+            elapsed = (
+                time.monotonic() - started_at
+            )
 
-            if elapsed > self.latency_threshold:
-                raise TimeoutError(
-                    "Payment latency threshold exceeded"
-                )
+        except BaseException:
 
-        except Exception:
             async with self.lock:
+
                 if started_state == CircuitState.HALF_OPEN:
+
                     self._open()
 
                 elif self.state == CircuitState.CLOSED:
+
                     self.failure_count += 1
 
-                    if self.failure_count >= self.failure_threshold:
+                    if (
+                        self.failure_count
+                        >= self.failure_threshold
+                    ):
                         self._open()
 
             raise
 
         else:
+
             async with self.lock:
+
+                slow_response = (
+                    elapsed > self.latency_threshold
+                )
+
                 if started_state == CircuitState.HALF_OPEN:
-                    self.state = CircuitState.CLOSED
-                    self.failure_count = 0
-                    self.half_open_in_flight = False
+
+                    if slow_response:
+                        self._open()
+
+                    else:
+                        self._close()
 
                 elif self.state == CircuitState.CLOSED:
-                    self.failure_count = 0
+
+                    if slow_response:
+
+                        self.failure_count += 1
+
+                        if (
+                            self.failure_count
+                            >= self.failure_threshold
+                        ):
+                            self._open()
+
+                    else:
+                        self.failure_count = 0
 
             return result
 
 
 circuit_breaker = CircuitBreaker(
     failure_threshold=int(
-        os.getenv("CB_FAILURE_THRESHOLD", "3")
+        os.getenv(
+            "CB_FAILURE_THRESHOLD",
+            "3"
+        )
     ),
     recovery_timeout=float(
-        os.getenv("CB_RECOVERY_TIMEOUT", "15")
+        os.getenv(
+            "CB_RECOVERY_TIMEOUT",
+            "15"
+        )
     ),
     latency_threshold=float(
-        os.getenv("CB_LATENCY_THRESHOLD", "5")
-    )
+        os.getenv(
+            "CB_LATENCY_THRESHOLD",
+            "5"
+        )
+    ),
 )

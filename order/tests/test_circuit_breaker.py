@@ -5,7 +5,7 @@ import unittest
 from resilience.circuit_breaker import (
     CircuitBreaker,
     CircuitOpenError,
-    CircuitState
+    CircuitState,
 )
 
 
@@ -15,7 +15,7 @@ class CircuitBreakerTests(unittest.IsolatedAsyncioTestCase):
         self.breaker = CircuitBreaker(
             failure_threshold=3,
             recovery_timeout=0.02,
-            latency_threshold=1.0
+            latency_threshold=1.0,
         )
 
     async def successful_payment(self):
@@ -27,7 +27,7 @@ class CircuitBreakerTests(unittest.IsolatedAsyncioTestCase):
     async def test_initial_state(self):
         self.assertEqual(
             self.breaker.state,
-            CircuitState.CLOSED
+            CircuitState.CLOSED,
         )
 
     async def test_opens_after_three_failures(self):
@@ -39,7 +39,7 @@ class CircuitBreakerTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(
             self.breaker.state,
-            CircuitState.OPEN
+            CircuitState.OPEN,
         )
 
     async def test_open_blocks_payment_calls(self):
@@ -74,10 +74,14 @@ class CircuitBreakerTests(unittest.IsolatedAsyncioTestCase):
             self.successful_payment
         )
 
-        self.assertEqual(result["status"], "SUCCESS")
+        self.assertEqual(
+            result["status"],
+            "SUCCESS",
+        )
+
         self.assertEqual(
             self.breaker.state,
-            CircuitState.CLOSED
+            CircuitState.CLOSED,
         )
 
     async def test_half_open_failure_reopens(self):
@@ -96,7 +100,32 @@ class CircuitBreakerTests(unittest.IsolatedAsyncioTestCase):
 
         self.assertEqual(
             self.breaker.state,
-            CircuitState.OPEN
+            CircuitState.OPEN,
+        )
+
+    async def test_slow_success_preserves_payment_result(self):
+        breaker = CircuitBreaker(
+            failure_threshold=1,
+            recovery_timeout=15,
+            latency_threshold=0.01,
+        )
+
+        async def slow_payment():
+            await asyncio.sleep(0.03)
+            return {"status": "SUCCESS"}
+
+        result = await breaker.execute(
+            slow_payment
+        )
+
+        self.assertEqual(
+            result["status"],
+            "SUCCESS",
+        )
+
+        self.assertEqual(
+            breaker.state,
+            CircuitState.OPEN,
         )
 
 
