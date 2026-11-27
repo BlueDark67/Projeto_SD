@@ -21,7 +21,7 @@ spec:
     spec:
       containers:
         - name: order
-          image: ghcr.io/bluedark67/ticketmei-order:sha-dc3ada1231426b2f37c44eedb80d3f070ccdcb6a
+          image: ghcr.io/bluedark67/ticketmei-order:sha-cf9fbf2dea084da7bee72474481c8ac86577e58a
           imagePullPolicy: IfNotPresent
           ports:
             - name: http
