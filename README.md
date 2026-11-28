@@ -37,7 +37,7 @@ O [roteiro de participação no ensaio](docs/payment-load-test-validation.md) de
 
 A Pessoa 2 aplica e repõe a configuração, acompanha as métricas de Payment e valida pagamentos/Notification com evidência de Order. O contador inclui retries e diagnósticos diretos; os histogramas Payment e a latência de checkout medem camadas diferentes. Respostas de pedidos em curso podem chegar durante OPEN; a ausência de novas chamadas exige evidência do cliente Order. Métricas agregadas não comprovam sozinhas unicidade de cobrança ou causalidade de Notification.
 
-O cenário está implementado em [k6/payment-resilience-test.js](./k6/payment-resilience-test.js); ver [como o correr e os resultados](#teste-de-carga-k6-da-parte-ii-circuit-breaker).
+O cenário está implementado em [k6/load-test.js](./k6/load-test.js) (`SUITE=resilience`) e corre no CI; ver [como o correr e os resultados](#teste-de-carga-k6-da-parte-ii-circuit-breaker).
 
 ## Índice
 
@@ -409,7 +409,7 @@ O workflow [ci.yml](./.github/workflows/ci.yml) corre em cada `push`, `pull_requ
 
 | Job | Função |
 |---|---|
-| `compose-and-k6` | Valida o `docker-compose.yml`, constrói as imagens, inicia a stack e corre os testes k6 |
+| `compose-and-k6` | Valida o `docker-compose.yml`, constrói as imagens, inicia a stack e corre os testes k6 (Parte I e circuit breaker, cerca de 12 min) |
 | `detect-service-changes` | Identifica os serviços alterados (`api-gateway/`, `catalog/`, `order/`, `notification/`) |
 | `publish-service-images` | Constrói só as imagens alteradas e publica-as em `ghcr.io/<owner>/ticketmei-<serviço>:sha-<Git SHA>` |
 | `update-kubernetes-image-tags` | Atualiza a imagem nos Deployments correspondentes em `k8s/` e faz commit na branch |
@@ -779,9 +779,30 @@ python -c "import json; d=json.load(open('grafana/provisioning/dashboards/rabbit
 
 ## Testes
 
+### Script k6 único
+
+Todos os testes de carga estão em [k6/load-test.js](./k6/load-test.js). A variável `SUITE` escolhe o que corre:
+
+| `SUITE` | Cenários | Duração |
+|---|---|---|
+| `all` (omissão) | Parte I e, a seguir, circuit breaker | cerca de 12 min |
+| `part1` | `events`, `orders`, `rate_limit`, `queue_burst` | cerca de 6 min 30 s |
+| `resilience` | `cb_orders` e `cb_chaos` (circuit breaker) | cerca de 5 min |
+
+Com `SUITE=all`, o teste de resiliência só começa aos 400 s, depois dos cenários da Parte I: a degradação do Payment faria falhar as compras da Parte I se corressem ao mesmo tempo. Cada grupo tem os seus thresholds (`http_req_failed{suite:part1}` só conta a Parte I, porque o teste de resiliência produz `503` de propósito).
+
+```bash
+docker compose up -d --build --wait
+docker compose --profile testing run --rm k6                      # tudo, como no CI
+docker compose --profile testing run --rm k6 run -e SUITE=part1 load-test.js
+docker compose --profile testing run --rm k6 run -e SUITE=resilience -e RATE=10 -e FAULT_MODE=errors load-test.js
+```
+
+O serviço `k6` do Compose usa `RATE=10` (ver a limitação medida abaixo).
+
 ### Teste de carga k6 da Parte II (circuit breaker)
 
-O script [k6/payment-resilience-test.js](./k6/payment-resilience-test.js) mantém 50 `POST /orders` por segundo diretamente no Order e degrada o Payment a meio do teste. Não corre no CI.
+O cenário `cb_orders` de [k6/load-test.js](./k6/load-test.js) mantém `RATE` (por omissão 50) `POST /orders` por segundo diretamente no Order e degrada o Payment a meio do teste. Corre no CI com `SUITE=all` e `RATE=10`.
 
 | Fase | Duração | Payment |
 |---|---|---|
@@ -792,12 +813,12 @@ O script [k6/payment-resilience-test.js](./k6/payment-resilience-test.js) manté
 
 O teste repõe o Payment no início e no fim, mesmo quando é abortado. Falha se não mantiver a carga (`dropped_iterations`), se as compras não forem confirmadas antes e depois da degradação, se o circuito não abrir, se o fallback não for rápido (p95 < 1 s) ou se surgir uma resposta inesperada.
 
-Com a stack Compose, em PowerShell ou Bash:
+Com a stack Compose, em PowerShell ou Bash, só o teste de resiliência:
 
 ```bash
 docker compose up -d --build --wait
-docker compose --profile testing run --rm k6 run -e FAULT_MODE=latency payment-resilience-test.js
-docker compose --profile testing run --rm k6 run -e FAULT_MODE=errors payment-resilience-test.js
+docker compose --profile testing run --rm k6 run -e SUITE=resilience -e RATE=10 -e FAULT_MODE=latency load-test.js
+docker compose --profile testing run --rm k6 run -e SUITE=resilience -e RATE=10 -e FAULT_MODE=errors load-test.js
 ```
 
 **Porque a carga vai direta ao Order.** O RNF3 exige um rate limiter por IP no API Gateway, e o k6 envia a partir de um único IP: pelo Gateway, quase todos os 50 pedidos por segundo receberiam `429` e não chegariam ao Order nem ao Payment. O ensaio avalia o circuit breaker entre esses dois serviços, por isso envia `POST /orders` ao Order e o limite do Gateway mantém-se fixo. O rate limiter é validado à parte, no cenário `rate_limit` do `load-test.js`.
@@ -810,12 +831,12 @@ Variáveis opcionais: `ORDER_URL`, `PAYMENT_URL`, `RATE`, `BASELINE_SECONDS`, `D
 
 ### Testes de carga (k6)
 
-O script [k6/load-test.js](./k6/load-test.js) cobre os cenários da **Parte I** e corre no CI. O ensaio de resiliência da Parte II usa um script próprio, descrito na secção anterior.
+Os cenários da **Parte I** estão em [k6/load-test.js](./k6/load-test.js), no mesmo script do ensaio de resiliência, e correm no CI.
 
-Para executar os cenários antigos com a stack Compose iniciada:
+Para executar só os cenários da Parte I com a stack Compose iniciada:
 
 ```bash
-docker compose --profile testing run --rm k6
+docker compose --profile testing run --rm k6 run -e SUITE=part1 -e ORDER_URL=http://order:8002 load-test.js
 ```
 
 Os cenários correm em sequência (cerca de 6 min 30 s no total, abaixo do limite de 7 minutos definido para a demonstração), para que a carga de um não afete as medições do seguinte:
@@ -840,13 +861,13 @@ kubectl port-forward --address 0.0.0.0 -n ticketmei svc/order 8002:8002
 PowerShell:
 
 ```powershell
-Get-Content k6/load-test.js | docker run --rm -i -e BASE_URL=http://host.docker.internal:30080 -e ORDER_URL=http://host.docker.internal:8002 grafana/k6:0.54.0 run -
+Get-Content k6/load-test.js | docker run --rm -i -e SUITE=part1 -e BASE_URL=http://host.docker.internal:30080 -e ORDER_URL=http://host.docker.internal:8002 grafana/k6:0.54.0 run -
 ```
 
 Bash:
 
 ```bash
-docker run --rm -i -e BASE_URL=http://host.docker.internal:30080 -e ORDER_URL=http://host.docker.internal:8002 grafana/k6:0.54.0 run - < k6/load-test.js
+docker run --rm -i -e SUITE=part1 -e BASE_URL=http://host.docker.internal:30080 -e ORDER_URL=http://host.docker.internal:8002 grafana/k6:0.54.0 run - < k6/load-test.js
 ```
 
 Sem `ORDER_URL` (e sem o port-forward), os outros três cenários correm normalmente e o `queue_burst` é ignorado.
