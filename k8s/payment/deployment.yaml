@@ -28,7 +28,7 @@ spec:
         fsGroupChangePolicy: OnRootMismatch
       containers:
         - name: payment
-          image: ticketmei-payment:k8s-local
+          image: ghcr.io/bluedark67/ticketmei-payment:sha-ec20e8e161c80b1b4cc76269de36f11e49200559
           imagePullPolicy: IfNotPresent
           ports:
             - name: http
