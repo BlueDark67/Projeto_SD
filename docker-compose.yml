@@ -1,3 +1,4 @@
+
 networks:
   ticketmei-net:
     driver: bridge
@@ -20,7 +21,12 @@ services:
   redis:
     image: redis:7.4-alpine
     container_name: redis
-    command: ["redis-server", "--save", "", "--appendonly", "no"]
+    command:
+      - redis-server
+      - --save
+      - ""
+      - --appendonly
+      - "no"
     networks:
       - ticketmei-net
     healthcheck:
@@ -38,6 +44,7 @@ services:
       REDIS_URL: redis://redis:6379/0
       RATE_LIMIT_REQUESTS: "5"
       RATE_LIMIT_WINDOW_SECONDS: "60"
+      ORDER_TIMEOUT: "20.0"
     ports:
       - "8000:8000"
     networks:
@@ -50,7 +57,11 @@ services:
       redis:
         condition: service_healthy
     healthcheck:
-      test: ["CMD", "python", "-c", "from urllib.request import urlopen; urlopen('http://localhost:8000/metrics')"]
+      test:
+        - CMD
+        - python
+        - -c
+        - "from urllib.request import urlopen; urlopen('http://localhost:8000/metrics', timeout=2).close()"
       interval: 10s
       timeout: 3s
       retries: 5
@@ -72,7 +83,9 @@ services:
     networks:
       - ticketmei-net
     healthcheck:
-      test: ["CMD-SHELL", "rabbitmq-diagnostics -q ping && rabbitmq-diagnostics -q check_port_connectivity"]
+      test:
+        - CMD-SHELL
+        - rabbitmq-diagnostics -q ping && rabbitmq-diagnostics -q check_port_connectivity
       interval: 10s
       timeout: 5s
       retries: 10
@@ -92,11 +105,37 @@ services:
       rabbitmq:
         condition: service_healthy
     healthcheck:
-      test: ["CMD", "python", "-c", "from urllib.request import urlopen; urlopen('http://localhost:8003/metrics')"]
+      test:
+        - CMD
+        - python
+        - -c
+        - "from urllib.request import urlopen; urlopen('http://localhost:8003/metrics', timeout=2).close()"
       interval: 10s
       timeout: 3s
       retries: 5
       start_period: 10s
+
+  payment:
+    build: ./payment
+    container_name: payment
+    environment:
+      PAYMENT_DATABASE_PATH: /var/lib/payment/payments.db
+    volumes:
+      - payment-data:/var/lib/payment
+    ports:
+      - "8004:8004"
+    networks:
+      - ticketmei-net
+    healthcheck:
+      test:
+        - CMD
+        - python
+        - -c
+        - "from urllib.request import urlopen; urlopen('http://localhost:8004/metrics', timeout=2).close()"
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
 
   order:
     build: ./order
@@ -104,9 +143,22 @@ services:
     environment:
       RABBITMQ_URL: amqp://${RABBITMQ_USER:?}:${RABBITMQ_PASSWORD:?}@rabbitmq:5672/
       RABBITMQ_QUEUE: order_created
+      RABBITMQ_EXCHANGE: orders.exchange
+      RABBITMQ_ROUTING_KEY: order.created
+      OUTBOX_POLL_INTERVAL: "10"
+      OUTBOX_DISPATCH_TIMEOUT: "8"
       MAX_TICKETS_PER_ORDER: ${MAX_TICKETS_PER_ORDER:-10}
       ORDER_DATABASE_PATH: /var/lib/order/orders.db
+
       PAYMENT_URL: http://payment:8004
+      PAYMENT_TIMEOUT: "5.0"
+      PAYMENT_MAX_ATTEMPTS: "3"
+      PAYMENT_RETRY_BASE_DELAY: "0.2"
+      PAYMENT_RETRY_MAX_DELAY: "2.0"
+
+      CB_FAILURE_THRESHOLD: "3"
+      CB_RECOVERY_TIMEOUT: "15"
+      CB_LATENCY_THRESHOLD: "5"
     volumes:
       - order-data:/var/lib/order
     ports:
@@ -119,7 +171,11 @@ services:
       payment:
         condition: service_healthy
     healthcheck:
-      test: ["CMD", "python", "-c", "from urllib.request import urlopen; urlopen('http://localhost:8002/metrics')"]
+      test:
+        - CMD
+        - python
+        - -c
+        - "from urllib.request import urlopen; urlopen('http://localhost:8002/metrics', timeout=2).close()"
       interval: 10s
       timeout: 3s
       retries: 5
@@ -161,6 +217,7 @@ services:
       - notification
       - payment
       - rabbitmq
+      - payment
       - cadvisor
     command:
       - --config.file=/etc/prometheus/prometheus.yml
