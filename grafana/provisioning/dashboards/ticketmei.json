@@ -872,6 +872,57 @@
           "refId": "D"
         }
       ]
+    },
+    {
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "id": 109,
+      "type": "timeseries",
+      "title": "Pedidos do Order ao Payment por estado",
+      "description": "payment_client_requests_total: chamadas HTTP realmente feitas pelo Order (inclui retries). Estados: código HTTP, timeout ou network_error. Com o circuito OPEN deve cair para zero.",
+      "gridPos": {
+        "x": 0,
+        "y": 67,
+        "w": 24,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "reqps",
+          "min": 0,
+          "custom": {
+            "fillOpacity": 10,
+            "showPoints": "never"
+          }
+        },
+        "overrides": []
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "none"
+        }
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "editorMode": "code",
+          "expr": "sum by (status) (rate(payment_client_requests_total[1m]))",
+          "legendFormat": "{{status}}",
+          "range": true,
+          "refId": "A"
+        }
+      ]
     }
   ],
   "refresh": "5s",
@@ -882,6 +933,6 @@
   "timezone": "browser",
   "title": "TicketMEI Metrics",
   "uid": "ticketmei-phase1",
-  "version": 5,
+  "version": 6,
   "weekStart": ""
 }

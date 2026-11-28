@@ -158,7 +158,9 @@ services:
 
       CB_FAILURE_THRESHOLD: "3"
       CB_RECOVERY_TIMEOUT: "15"
-      CB_LATENCY_THRESHOLD: "5"
+      # Must stay below PAYMENT_TIMEOUT, otherwise slow successes reset the
+      # failure count and a slow Payment never opens the circuit.
+      CB_LATENCY_THRESHOLD: "2"
     volumes:
       - order-data:/var/lib/order
     ports:
@@ -176,24 +178,6 @@ services:
         - python
         - -c
         - "from urllib.request import urlopen; urlopen('http://localhost:8002/metrics', timeout=2).close()"
-      interval: 10s
-      timeout: 3s
-      retries: 5
-      start_period: 10s
-
-  payment:
-    build: ./payment
-    container_name: payment
-    environment:
-      PAYMENT_DATABASE_PATH: /var/lib/payment/payments.db
-    volumes:
-      - payment-data:/var/lib/payment
-    ports:
-      - "127.0.0.1:8004:8004"
-    networks:
-      - ticketmei-net
-    healthcheck:
-      test: ["CMD", "python", "-c", "from urllib.request import urlopen; urlopen('http://localhost:8004/metrics')"]
       interval: 10s
       timeout: 3s
       retries: 5
@@ -217,7 +201,6 @@ services:
       - notification
       - payment
       - rabbitmq
-      - payment
       - cadvisor
     command:
       - --config.file=/etc/prometheus/prometheus.yml

@@ -73,6 +73,7 @@ jobs:
               - 'notification/**'
             payment:
               - 'payment/**'
+              - 'k8s/payment/deployment.yaml'
 
       - name: Build service matrix
         id: matrix

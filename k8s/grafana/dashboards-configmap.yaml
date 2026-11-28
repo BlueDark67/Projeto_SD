@@ -498,11 +498,30 @@ data:
     \"prometheus\",\r\n            \"uid\": \"prometheus\"\r\n          },\r\n          \"editorMode\":
     \"code\",\r\n          \"expr\": \"max(circuit_breaker_state)\",\r\n          \"legendFormat\":
     \"Estado do circuito\",\r\n          \"range\": true,\r\n          \"refId\":
-    \"D\"\r\n        }\r\n      ]\r\n    }\r\n  ],\r\n  \"refresh\": \"5s\",\r\n  \"schemaVersion\":
-    39,\r\n  \"tags\": [\"circuit-breaker\", \"payment\", \"phase-2\", \"ticketmei\"],\r\n
-    \ \"time\": {\"from\": \"now-1h\", \"to\": \"now\"},\r\n  \"timepicker\": {},\r\n
-    \ \"timezone\": \"browser\",\r\n  \"title\": \"TicketMEI Metrics\",\r\n  \"uid\":
-    \"ticketmei-phase1\",\r\n  \"version\": 5,\r\n  \"weekStart\": \"\"\r\n}\r\n"
+    \"D\"\r\n        }\r\n      ]\r\n    },\r\n    {\r\n      \"datasource\": {\r\n
+    \       \"type\": \"prometheus\",\r\n        \"uid\": \"prometheus\"\r\n      },\r\n
+    \     \"id\": 109,\r\n      \"type\": \"timeseries\",\r\n      \"title\": \"Pedidos
+    do Order ao Payment por estado\",\r\n      \"description\": \"payment_client_requests_total:
+    chamadas HTTP realmente feitas pelo Order (inclui retries). Estados: código HTTP,
+    timeout ou network_error. Com o circuito OPEN deve cair para zero.\",\r\n      \"gridPos\":
+    {\r\n        \"x\": 0,\r\n        \"y\": 67,\r\n        \"w\": 24,\r\n        \"h\":
+    8\r\n      },\r\n      \"fieldConfig\": {\r\n        \"defaults\": {\r\n          \"unit\":
+    \"reqps\",\r\n          \"min\": 0,\r\n          \"custom\": {\r\n            \"fillOpacity\":
+    10,\r\n            \"showPoints\": \"never\"\r\n          }\r\n        },\r\n
+    \       \"overrides\": []\r\n      },\r\n      \"options\": {\r\n        \"legend\":
+    {\r\n          \"displayMode\": \"list\",\r\n          \"placement\": \"bottom\",\r\n
+    \         \"showLegend\": true\r\n        },\r\n        \"tooltip\": {\r\n          \"mode\":
+    \"multi\",\r\n          \"sort\": \"none\"\r\n        }\r\n      },\r\n      \"targets\":
+    [\r\n        {\r\n          \"datasource\": {\r\n            \"type\": \"prometheus\",\r\n
+    \           \"uid\": \"prometheus\"\r\n          },\r\n          \"editorMode\":
+    \"code\",\r\n          \"expr\": \"sum by (status) (rate(payment_client_requests_total[1m]))\",\r\n
+    \         \"legendFormat\": \"{{status}}\",\r\n          \"range\": true,\r\n
+    \         \"refId\": \"A\"\r\n        }\r\n      ]\r\n    }\r\n  ],\r\n  \"refresh\":
+    \"5s\",\r\n  \"schemaVersion\": 39,\r\n  \"tags\": [\"circuit-breaker\", \"payment\",
+    \"phase-2\", \"ticketmei\"],\r\n  \"time\": {\"from\": \"now-1h\", \"to\": \"now\"},\r\n
+    \ \"timepicker\": {},\r\n  \"timezone\": \"browser\",\r\n  \"title\": \"TicketMEI
+    Metrics\",\r\n  \"uid\": \"ticketmei-phase1\",\r\n  \"version\": 6,\r\n  \"weekStart\":
+    \"\"\r\n}\r\n"
 kind: ConfigMap
 metadata:
   name: grafana-dashboards

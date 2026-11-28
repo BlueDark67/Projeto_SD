@@ -35,6 +35,14 @@ spec:
                   key: RABBITMQ_URL
             - name: RABBITMQ_QUEUE
               value: "order_created"
+            - name: RABBITMQ_EXCHANGE
+              value: "orders.exchange"
+            - name: RABBITMQ_ROUTING_KEY
+              value: "order.created"
+            - name: OUTBOX_POLL_INTERVAL
+              value: "10"
+            - name: OUTBOX_DISPATCH_TIMEOUT
+              value: "8"
             - name: MAX_TICKETS_PER_ORDER
               value: "10"
             - name: TICKET_PRICE_EUR
@@ -43,6 +51,22 @@ spec:
               value: /var/lib/order/orders.db
             - name: PAYMENT_URL
               value: http://payment:8004
+            # Retry with jitter and circuit breaker limits (Order -> Payment).
+            - name: PAYMENT_TIMEOUT
+              value: "5.0"
+            - name: PAYMENT_MAX_ATTEMPTS
+              value: "3"
+            - name: PAYMENT_RETRY_BASE_DELAY
+              value: "0.2"
+            - name: PAYMENT_RETRY_MAX_DELAY
+              value: "2.0"
+            - name: CB_FAILURE_THRESHOLD
+              value: "3"
+            - name: CB_RECOVERY_TIMEOUT
+              value: "15"
+            # Must stay below PAYMENT_TIMEOUT (see docker-compose.yml).
+            - name: CB_LATENCY_THRESHOLD
+              value: "2"
           resources:
             requests:
               cpu: 100m
