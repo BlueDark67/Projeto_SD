@@ -26,53 +26,58 @@ async def dispatch_pending_outbox_events() -> dict:
     depois de o RabbitMQ confirmar a publicação.
     """
 
-    published = 0
-    failed = 0
-
     async with _dispatch_lock:
 
         events = get_pending_outbox_events()
 
-        for event in events:
+        # Em paralelo: cada publicacao espera a confirmacao do RabbitMQ (~20 ms)
+        # e, em serie, isso limitava o debito a ~40 eventos/s.
+        results = await asyncio.gather(
+            *(_dispatch_event(event) for event in events)
+        )
 
-            try:
-
-                order = get_order(
-                    UUID(event["order_id"])
-                )
-
-                if order is None:
-                    logger.error(
-                        "Outbox event %s has no order",
-                        event["id"],
-                    )
-
-                    failed += 1
-                    continue
-
-                await publish_order_created(order)
-
-                mark_outbox_event_published(
-                    event["id"]
-                )
-
-                published += 1
-
-                logger.info(
-                    "Outbox event %s published",
-                    event["id"],
-                )
-
-            except Exception:
-
-                failed += 1
-
-                logger.exception(
-                    "Failed to publish outbox event %s",
-                    event["id"],
-                )
+    published = sum(results)
 
     return {
         "published": published,
-        "failed": failed,
+        "failed": len(results) - published,
     }
+
+
+async def _dispatch_event(event: dict) -> bool:
+
+    try:
+
+        order = get_order(
+            UUID(event["order_id"])
+        )
+
+        if order is None:
+            logger.error(
+                "Outbox event %s has no order",
+                event["id"],
+            )
+
+            return False
+
+        await publish_order_created(order)
+
+        mark_outbox_event_published(
+            event["id"]
+        )
+
+        logger.info(
+            "Outbox event %s published",
+            event["id"],
+        )
+
+        return True
+
+    except Exception:
+
+        logger.exception(
+            "Failed to publish outbox event %s",
+            event["id"],
+        )
+
+        return False
