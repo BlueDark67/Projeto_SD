@@ -37,7 +37,7 @@ O [roteiro de participação no ensaio](docs/payment-load-test-validation.md) de
 
 A Pessoa 2 aplica e repõe a configuração, acompanha as métricas de Payment e valida pagamentos/Notification com evidência de Order. O contador inclui retries e diagnósticos diretos; os histogramas Payment e a latência de checkout medem camadas diferentes. Respostas de pedidos em curso podem chegar durante OPEN; a ausência de novas chamadas exige evidência do cliente Order. Métricas agregadas não comprovam sozinhas unicidade de cobrança ou causalidade de Notification.
 
-O k6 existente ainda testa a Parte I. Nenhum cenário novo foi implementado ou executado nesta preparação; a etapa 16 aguarda o ensaio conjunto e os resultados. As etapas 13–15 também continuam pendentes das entregas/validações conjuntas. Não há comando de execução validado para o cenário futuro.
+O cenário está implementado em [k6/payment-resilience-test.js](./k6/payment-resilience-test.js); ver [como o correr e os resultados](#teste-de-carga-k6-da-parte-ii-circuit-breaker).
 
 ## Índice
 
@@ -779,9 +779,38 @@ python -c "import json; d=json.load(open('grafana/provisioning/dashboards/rabbit
 
 ## Testes
 
+### Teste de carga k6 da Parte II (circuit breaker)
+
+O script [k6/payment-resilience-test.js](./k6/payment-resilience-test.js) mantém 50 `POST /orders` por segundo diretamente no Order e degrada o Payment a meio do teste. Não corre no CI.
+
+| Fase | Duração | Payment |
+|---|---|---|
+| `baseline` | 60 s | Normal |
+| `degraded` | 120 s | `FAULT_MODE=latency` (10 s de atraso, por omissão) ou `FAULT_MODE=errors` (80% de HTTP 500) |
+| `recovery` | 30 s | Reposto; margem para o circuito passar a HALF-OPEN e CLOSED |
+| `recovered` | 60 s | Normal |
+
+O teste repõe o Payment no início e no fim, mesmo quando é abortado. Falha se não mantiver a carga (`dropped_iterations`), se as compras não forem confirmadas antes e depois da degradação, se o circuito não abrir, se o fallback não for rápido (p95 < 1 s) ou se surgir uma resposta inesperada.
+
+Com a stack Compose, em PowerShell ou Bash:
+
+```bash
+docker compose up -d --build --wait
+docker compose --profile testing run --rm k6 run -e FAULT_MODE=latency payment-resilience-test.js
+docker compose --profile testing run --rm k6 run -e FAULT_MODE=errors payment-resilience-test.js
+```
+
+**Porque a carga vai direta ao Order.** O RNF3 exige um rate limiter por IP no API Gateway, e o k6 envia a partir de um único IP: pelo Gateway, quase todos os 50 pedidos por segundo receberiam `429` e não chegariam ao Order nem ao Payment. O ensaio avalia o circuit breaker entre esses dois serviços, por isso envia `POST /orders` ao Order e o limite do Gateway mantém-se fixo. O rate limiter é validado à parte, no cenário `rate_limit` do `load-test.js`.
+
+Acompanhar as transições do circuito e a latência no dashboard **TicketMEI Metrics**. Os instantes da degradação e da reposição aparecem na saída do k6. As compras criadas ficam nos volumes; para um ensaio isolado, usar outro nome de projeto (`docker compose -p ticketmei-k6 ...`, removido no fim com `down -v`).
+
+Variáveis opcionais: `ORDER_URL`, `PAYMENT_URL`, `RATE`, `BASELINE_SECONDS`, `DEGRADED_SECONDS`, `RECOVERY_SECONDS` e `RECOVERED_SECONDS`. No Kubernetes, apontar `ORDER_URL` e `PAYMENT_URL` para port-forwards do Order e do Payment.
+
+**Limitação medida em 28/11/2026 (Compose local):** o Order confirma 10 compras/s com latência de cerca de 80 ms, mas satura a partir de 25/s. A 50/s o circuito abre ainda na referência e o teste reprova. Com `-e RATE=10`, os dois perfis cumprem todos os thresholds.
+
 ### Testes de carga (k6)
 
-O script [k6/load-test.js](./k6/load-test.js) corresponde aos cenários da **Parte I** e corre no CI. Os 50 VUs do cenário de eventos não equivalem a 50 compras/s. O ensaio da Parte II exige 50 POST /orders/s pelo Gateway, degradação durante 120 s e recuperação; o [roteiro 16.1](docs/payment-load-test-validation.md) define a entrega pendente da Pessoa 3. Este script ainda espera 202/PENDING e precisa de alinhamento antes da integração do novo Order.
+O script [k6/load-test.js](./k6/load-test.js) cobre os cenários da **Parte I** e corre no CI. O ensaio de resiliência da Parte II usa um script próprio, descrito na secção anterior.
 
 Para executar os cenários antigos com a stack Compose iniciada:
 
