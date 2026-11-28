@@ -4,7 +4,7 @@ Estado: **desenho alvo, persistência e coordenação implementadas nas etapas 5
 
 Este documento concretiza as regras do [contrato HTTP](payment-api-contract.md). Define como guardar pagamentos simulados e impedir sucessos duplicados.
 
-**Implementado e verificado na etapa 5:** factory/lifespan, esquema abaixo, WAL/FULL, chaves estrangeiras, operações em threads, transações curtas, associação permanente do montante, gravação de SUCCESS, recuperação sequencial 200, conflito 409 e erros técnicos 500. Os 29 testes passaram, incluindo rollback no commit, restrições, configuração e recuperação noutra aplicação. Uvicorn real confirmou recuperação após reinício. A configuração de caminho explícito da factory prevalece sobre PAYMENT_DATABASE_PATH; sem ambos usa data/payments.db. Caminhos vazios e :memory: são rejeitados.
+**Implementado e verificado na etapa 5:** factory/lifespan, esquema abaixo, WAL/NORMAL, chaves estrangeiras, operações em threads, transações curtas, associação permanente do montante, gravação de SUCCESS, recuperação sequencial 200, conflito 409 e erros técnicos 500. Os 29 testes passaram, incluindo rollback no commit, restrições, configuração e recuperação noutra aplicação. Uvicorn real confirmou recuperação após reinício. A configuração de caminho explícito da factory prevalece sobre PAYMENT_DATABASE_PATH; sem ambos usa data/payments.db. Caminhos vazios e :memory: são rejeitados.
 
 **Implementado e verificado na etapa 6:** locks por compra com contagem de referências, espera de duplicados sem timeout interno, limpeza em finally e conclusão de operações em threads antes de propagar cancelamentos, incluindo repetidos. Os 40 testes passaram. Uvicorn real confirmou um 201 e dezanove 200 para 20 pedidos simultâneos iguais, um sucesso guardado, conflito 409 e recuperação após reinício. Etapa 7 acrescentou configuração imutável de falhas/atrasos em memória por serviço, reiniciada a zero e independente de SQLite. Etapa 8 aplica error_rate a um snapshot por tentativa, persiste FAILED/SUCCESS, permite novas tentativas após falha e preserva o sucesso original sem novo sorteio. Os 63 testes e Uvicorn real passaram. Etapa 9 aplica atrasos com asyncio.sleep fora de transações; gera timestamp após a espera, preserva snapshot e cancela sem resultado final fictício. Os 75 testes passaram e a verificação Uvicorn de 10 s mediu 10,047 s, com reposição para nova compra em 0,031 s. Etapa 12 validou volume nomeado local em /var/lib/payment com UID/GID 10001 e recuperação do sucesso após remover/recriar o contentor. Configuração e métricas voltam a zero. Ainda por integrar: Compose, Kubernetes e CI/CD. O desenho abaixo continua a incluir esses comportamentos futuros.
 
@@ -57,13 +57,13 @@ O montante fica fixado no primeiro pedido válido cuja associação seja persist
 ## 3. Ligações e transações
 
 - Inicializar `journal_mode=WAL` no arranque e verificar que foi aplicado.
-- Em cada ligação, configurar `foreign_keys=ON`, `synchronous=FULL` e timeout de espera de cinco segundos.
+- Em cada ligação, configurar `foreign_keys=ON`, `synchronous=NORMAL` e timeout de espera de cinco segundos.
 - Usar `BEGIN IMMEDIATE` nas operações de escrita, com commit explícito em sucesso e rollback em erro.
 - Criar e fechar cada ligação na thread que executa a operação. Não partilhar ligações entre threads nem desativar a sua proteção de thread.
 - Executar as operações SQLite através de tarefas em threads, fora do event loop. Usar queries parametrizadas.
 - Manter todas as transações curtas. Não executar atrasos artificiais, esperas por locks ou simulação de pagamento dentro de uma transação.
 
-SQLite continua a serializar escritas; WAL não permite vários escritores simultâneos. Com `synchronous=FULL` em WAL, cada commit inclui sincronização adicional do WAL. [Configuração SQLite](https://www.sqlite.org/pragma.html)
+SQLite continua a serializar escritas; WAL não permite vários escritores simultâneos. Com `synchronous=FULL` em WAL, cada commit inclui sincronização adicional do WAL; passou-se a `NORMAL` porque limitava o Payment a ~35 pedidos/s (com `NORMAL` aguenta 100/s). [Configuração SQLite](https://www.sqlite.org/pragma.html)
 
 ## 4. Processamento de um pedido
 
