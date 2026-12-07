@@ -23,21 +23,22 @@ def get_inventory_service(request: Request) -> InventoryService:
 Service = Annotated[InventoryService, Depends(get_inventory_service)]
 
 
-@router.post("/stock", response_model=Stock)
-def set_stock(request: StockSet, service: Service):
-    return service.set_stock(request)
-
-
 @contextmanager
 def storage_errors():
     try:
         yield
     except (OSError, sqlite3.OperationalError):
-        # Resultado desconhecido para o chamador: pode repetir com o mesmo order_id.
+        # The caller cannot know the outcome; retrying with the same data is safe.
         logger.exception("Inventory storage operation failed")
         raise HTTPException(status_code=503, detail={
             "code": "INVENTORY_UNAVAILABLE", "message": "Inventory storage unavailable",
         }) from None
+
+
+@router.post("/stock", response_model=Stock)
+def set_stock(request: StockSet, service: Service):
+    with storage_errors():
+        return service.set_stock(request)
 
 
 @router.post("/reserve", response_model=Reservation)
@@ -60,7 +61,8 @@ def release(request: ReleaseRequest, service: Service):
 
 @router.get("/{event_id}", response_model=Stock)
 def get_stock(event_id: Annotated[int, Path(gt=0, le=MAX_INTEGER)], service: Service):
-    stock = service.get_stock(event_id)
+    with storage_errors():
+        stock = service.get_stock(event_id)
     if stock is None:
         raise HTTPException(status_code=404, detail={
             "code": "EVENT_NOT_FOUND",

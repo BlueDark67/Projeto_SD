@@ -1,9 +1,29 @@
+import sqlite3
 import unittest
+from unittest.mock import patch
 
 from support import InventoryTestCase
 
 
 class StockTests(InventoryTestCase):
+    async def assert_storage_failure_is_503(self, method, call):
+        repository = self.app.state.inventory_service.repository
+        error = sqlite3.OperationalError("database is locked")
+        with patch.object(repository, method, side_effect=error), self.assertLogs(level="ERROR"):
+            response = await call()
+        self.assertEqual(
+            (response.status_code, response.json()["detail"]["code"]),
+            (503, "INVENTORY_UNAVAILABLE"),
+        )
+
+    async def test_busy_database_on_set_stock_is_503(self):
+        await self.assert_storage_failure_is_503("set_stock", lambda: self.set_stock(1, 20))
+
+    async def test_busy_database_on_read_is_503(self):
+        await self.assert_storage_failure_is_503(
+            "get_stock", lambda: self.client.get("/inventory/1"),
+        )
+
     async def test_set_stock_then_read_it(self):
         expected = {"event_id": 1, "total_tickets": 20, "available_tickets": 20}
         created = await self.set_stock(1, 20)
