@@ -63,7 +63,7 @@ Também pode responder 422 ou 503.
 {"event_id": 1, "total_tickets": 20, "available_tickets": 18}
 ```
 
-404 `EVENT_NOT_FOUND` se o evento não tiver stock configurado.
+404 `EVENT_NOT_FOUND` se o evento não tiver stock configurado. 503 `INVENTORY_UNAVAILABLE` se a base de dados falhar.
 
 ## POST /inventory/stock
 
@@ -71,9 +71,9 @@ Também pode responder 422 ou 503.
 {"event_id": 1, "total_tickets": 20}
 ```
 
-Define o stock de um evento e responde 200 com o mesmo corpo do GET. `total_tickets` pode ser zero.
+Define o stock de um evento e responde 200 com o mesmo corpo do GET. `total_tickets` pode ser zero. Responde 503 `INVENTORY_UNAVAILABLE` se a base de dados falhar.
 
-**É uma reposição completa:** `total_tickets` e `available_tickets` passam ao novo valor e as reservas desse evento são apagadas. Serve para carregar dados e preparar testes; não usar com vendas em curso. Depois de uma reposição, um `release` de uma reserva apagada não devolve bilhetes.
+**É uma reposição completa:** `total_tickets` e `available_tickets` passam ao novo valor e as reservas ativas desse evento são apagadas. Os `order_id` já libertados continuam recusados. Serve para carregar dados e preparar testes; não usar com vendas em curso. Depois de uma reposição, um `release` de uma reserva apagada não devolve bilhetes.
 
 ## Falhas e repetições (para o Order)
 
@@ -91,7 +91,7 @@ Formato Prometheus.
 | `inventory_request_duration_seconds` | Histogram | `method`, `route` |
 | `inventory_available_tickets` | Gauge | `event_id` |
 
-`route` é o modelo da rota (por exemplo `/inventory/{event_id}`), não o caminho pedido; caminhos sem rota ficam em `unmatched`. Os scrapes a `/metrics` não são contados. O gauge de stock é lido da base em cada scrape.
+`route` é o modelo da rota (por exemplo `/inventory/{event_id}`), não o caminho pedido; caminhos sem rota ficam em `unmatched`. Os scrapes a `/metrics` não são contados. O gauge de stock é lido da base em cada scrape; se essa leitura falhar, fica sem valores e as restantes métricas mantêm-se.
 
 ## Por confirmar com o grupo
 
