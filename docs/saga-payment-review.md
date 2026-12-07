@@ -1,0 +1,67 @@
+# Revisão de Payment e Notification para a Saga
+
+Para: Pessoa 1 (orquestrador da Saga no Order). Data: 07/12/2026. Código revisto: `main` em `859a4b1`.
+
+**Resumo:** Payment e Notification não precisam de alterações. Antes de ligar a Saga, o Order precisa de distinguir melhor uma falha de pagamento de um resultado desconhecido.
+
+As conclusões sobre o Order vêm de leitura do código; não correram testes do Order nem um ensaio com a stack. Os 99 testes de Payment e os 15 de Notification passaram.
+
+## Para resolver no Order
+
+### 1. Uma falha de pagamento é tratada como resultado desconhecido
+
+`clients/payment_service.py` lança `TemporaryPaymentError` em qualquer 5xx. Esgotadas as tentativas, `create_order` deixa a compra `PENDING`. Se o circuito abrir a meio, a mesma falha acaba em `FAILED`. Numa Saga, a compra `PENDING` nunca chegaria ao `release`.
+
+Payment já distingue os dois casos ([contrato](payment-api-contract.md)):
+
+| Resposta 500 | Significado |
+|---|---|
+| Corpo Payment com `"status": "FAILED"` | Tentativa gravada como falhada |
+| `{"detail": "Payment storage unavailable"}` | Resultado desconhecido |
+
+O retry com jitter continua a fazer sentido nos dois. A diferença está na decisão depois da última tentativa.
+
+### 2. A reconciliação nunca é executada
+
+`reconcile_pending_orders` (`services/reconciliation.py`) está definida e testada, mas nada a chama. Com a Saga, cada compra `PENDING` fica com bilhetes reservados para sempre.
+
+### 3. Circuito aberto nem sempre significa "não cobrado"
+
+Um timeout no Order não cancela o pedido no Payment: com o atraso de 10 s e timeout de 5 s, o pagamento pode ser aprovado depois. Se entretanto o circuito abrir e o Order fizer `release`, o cliente fica cobrado e sem bilhete.
+
+O enunciado pede libertação e `FAILED` com o circuito aberto. Isso é seguro quando nenhuma chamada ficou sem resposta. **O grupo tem de decidir o caso em que ficou.** Proposta: manter `PENDING` e reconciliar.
+
+### 4. Depois de `FAILED`, não voltar a chamar Payment
+
+Payment aceita uma nova tentativa depois de uma falha, porque o retry precisa disso. Uma chamada tardia para uma compra já libertada podia cobrar sem haver bilhete.
+
+## Proposta de decisão
+
+| Situação | Estado da compra | `release`? |
+|---|---|---|
+| `reserve` devolve 404 ou 409 | `FAILED`, sem chamar Payment | Não |
+| `reserve` sem resposta ou 503 | Repetir `reserve` com o mesmo `order_id`; se desistir, `FAILED` | Sim, se desistir |
+| Payment 200/201 `SUCCESS` | `CONFIRMED` | Nunca |
+| Última resposta do Payment: 500 `FAILED`, ou 422 | `FAILED` | Sim |
+| Circuito aberto antes de qualquer chamada | `FAILED` | Sim |
+| Última tentativa sem resposta ou erro de armazenamento (inclui circuito aberto a seguir) | `PENDING`, reconciliar | Não |
+| Payment 409 (como hoje) | `PENDING` | Não |
+
+Notas:
+
+- Reconciliar é repetir `POST /payments` com o mesmo `order_id` e montante: devolve 200 se já tinha sucesso; caso contrário faz nova tentativa, com os bilhetes ainda reservados. Uma resposta `FAILED` depois de um timeout é fiável, porque Payment processa um pedido de cada vez por `order_id` (uma réplica, um processo).
+- Se `CONFIRMED` não puder ser gravado, ou a publicação falhar, o pagamento já foi feito: não fazer `release`.
+- Se o `release` falhar, o Order tem de se lembrar de o repetir (a reconciliação atual só vê `PENDING`). É seguro repetir, porque o `release` é idempotente.
+- Para recuperar de um reinício a meio, o Order precisa de gravar o passo da Saga antes de chamar cada serviço.
+
+O contrato do Inventory está em [inventory-api-contract.md](inventory-api-contract.md).
+
+## Payment e Notification
+
+- Payment cobra no máximo uma vez por `order_id`, responde 409 a um montante diferente e mantém as falhas e atrasos simulados (`POST /payments/configure-faults`).
+- Notification recebe o que o Order publica (`orders.exchange`, `order.created`, fila `order_created`), e `OrderCreated` só sai depois de `CONFIRMED`. A entrega é pelo menos uma vez: pode haver um email repetido se o Order parar logo após publicar.
+
+## Em aberto para o teste k6 da Saga
+
+- O enunciado pede 20 sucessos e 980 compensações, mas uma reserva recusada não tem nada para libertar. Confirmar com o docente o que conta como compensação.
+- O Gateway está limitado a 5 pedidos por 60 s (Compose e Kubernetes), o que bloqueia 1000 utilizadores virtuais.
