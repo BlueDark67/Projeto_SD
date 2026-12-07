@@ -1,11 +1,15 @@
+import logging
+import sqlite3
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Request
 
-from model.inventory import MAX_INTEGER, Stock, StockSet
+from model.inventory import MAX_INTEGER, Reservation, ReserveRequest, Stock, StockSet
+from repositories.inventory_repository import ReservationRefused
 from services.inventory_service import InventoryService
 
 
+logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/inventory", tags=["Inventory"])
 
 
@@ -19,6 +23,23 @@ Service = Annotated[InventoryService, Depends(get_inventory_service)]
 @router.post("/stock", response_model=Stock)
 def set_stock(request: StockSet, service: Service):
     return service.set_stock(request)
+
+
+@router.post("/reserve", response_model=Reservation)
+def reserve(request: ReserveRequest, service: Service):
+    try:
+        return service.reserve(request)
+    except ReservationRefused as refused:
+        status = 404 if refused.code == "EVENT_NOT_FOUND" else 409
+        raise HTTPException(status_code=status, detail={
+            "code": refused.code, "message": refused.message,
+        }) from None
+    except (OSError, sqlite3.OperationalError):
+        # Resultado desconhecido para o chamador: pode repetir com o mesmo order_id.
+        logger.exception("Inventory storage operation failed")
+        raise HTTPException(status_code=503, detail={
+            "code": "INVENTORY_UNAVAILABLE", "message": "Inventory storage unavailable",
+        }) from None
 
 
 @router.get("/{event_id}", response_model=Stock)

@@ -1,4 +1,4 @@
-from model.inventory import Stock, StockSet
+from model.inventory import Reservation, ReserveRequest, Stock, StockSet
 from repositories.inventory_repository import InventoryRepository
 
 
@@ -11,3 +11,6 @@ class InventoryService:
 
     def get_stock(self, event_id: int) -> Stock | None:
         return self.repository.get_stock(event_id)
+
+    def reserve(self, request: ReserveRequest) -> Reservation:
+        return self.repository.reserve(request)

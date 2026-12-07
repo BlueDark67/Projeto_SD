@@ -2,7 +2,14 @@ import sqlite3
 from contextlib import contextmanager
 from pathlib import Path
 
-from model.inventory import Stock
+from model.inventory import Reservation, ReserveRequest, Stock
+
+
+class ReservationRefused(Exception):
+    def __init__(self, code: str, message: str):
+        super().__init__(message)
+        self.code = code
+        self.message = message
 
 
 class InventoryRepository:
@@ -77,3 +84,38 @@ class InventoryRepository:
                 (event_id,),
             ).fetchone()
         return Stock.model_validate(dict(row)) if row else None
+
+    def reserve(self, request: ReserveRequest) -> Reservation:
+        order_id = str(request.order_id)
+        reservation = Reservation(**request.model_dump(), status="RESERVED")
+        with self._connection() as connection:
+            # BEGIN IMMEDIATE: uma so escrita de cada vez, mesmo entre processos.
+            with self._transaction(connection):
+                row = connection.execute(
+                    "SELECT event_id, quantity FROM reservations WHERE order_id = ?",
+                    (order_id,),
+                ).fetchone()
+                if row is not None:
+                    if (row["event_id"], row["quantity"]) != (request.event_id, request.quantity):
+                        raise ReservationRefused(
+                            "ORDER_ID_CONFLICT", "order_id already used with different data",
+                        )
+                    return reservation
+                updated = connection.execute("""
+                    UPDATE stock SET available_tickets = available_tickets - ?
+                    WHERE event_id = ? AND available_tickets >= ?
+                """, (request.quantity, request.event_id, request.quantity)).rowcount
+                if updated == 0:
+                    exists = connection.execute(
+                        "SELECT 1 FROM stock WHERE event_id = ?", (request.event_id,),
+                    ).fetchone()
+                    if exists is None:
+                        raise ReservationRefused(
+                            "EVENT_NOT_FOUND", "No stock configured for this event_id",
+                        )
+                    raise ReservationRefused("INSUFFICIENT_STOCK", "Not enough tickets available")
+                connection.execute("""
+                    INSERT INTO reservations (order_id, event_id, quantity, status)
+                    VALUES (?, ?, ?, 'RESERVED')
+                """, (order_id, request.event_id, request.quantity))
+        return reservation

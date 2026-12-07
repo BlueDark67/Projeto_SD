@@ -1,3 +1,5 @@
+from uuid import UUID
+
 from pydantic import BaseModel, Field
 
 
@@ -14,3 +16,13 @@ class Stock(BaseModel):
     event_id: int
     total_tickets: int
     available_tickets: int
+
+
+class ReserveRequest(BaseModel):
+    order_id: UUID
+    event_id: int = Field(gt=0, le=MAX_INTEGER)
+    quantity: int = Field(gt=0, le=MAX_INTEGER)
+
+
+class Reservation(ReserveRequest):
+    status: str
