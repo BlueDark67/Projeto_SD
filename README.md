@@ -6,38 +6,22 @@ O sistema permite consultar eventos e iniciar compras de bilhetes, com notifica�
 
 ## Estado da Parte II — Fase 1
 
-Estado em 18/11/2026: Payment implementado e validado localmente e em contentor isolado; integração com o novo Order/CB, infraestrutura e ensaio de carga ainda pendentes de validação conjunta. O checkout local de Order continua com o contrato antigo 202/PENDING. No fluxo pretendido, Order confirma e publica OrderCreated apenas após pagamento bem-sucedido.
+O Payment está integrado no Order, no Compose, no Kubernetes, no Prometheus/Grafana e no pipeline CI/CD. O Order chama `POST /payments` com circuit breaker e retry com jitter; só publica `OrderCreated` (outbox transacional, `orders.exchange`) depois de o pagamento ser confirmado.
 
 | Entrega | Estado e referência |
 |---|---|
-| Payment | [Execução, testes, falhas e métricas](#payment); 99 testes locais e contentor isolado validados nas etapas anteriores. |
-| Contratos | [API HTTP](docs/payment-api-contract.md) e [persistência/idempotência](docs/payment-storage-design.md), para alinhamento com o grupo. |
-| Order–Payment | [Roteiro 13.1](docs/order-payment-integration.md) preparado; nova versão de Order e validação conjunta pendentes. |
-| Notification | [Roteiro 14.1](docs/payment-notification-validation.md) e 15 testes locais preparados; sequência integrada pendente. |
-| Infraestrutura e métricas | [Checklist 15.1](docs/payment-infrastructure-validation.md) preparada; Payment ainda ausente de Compose, manifests e pipeline neste checkout. |
-| Teste de carga | [Roteiro 16.1](docs/payment-load-test-validation.md) preparado; novo cenário k6 e execução com a Pessoa 3 pendentes. |
+| Payment | Implementado ([API, testes, falhas e métricas](#payment)); 99 testes. |
+| Contratos | [API HTTP](docs/payment-api-contract.md) e [persistência/idempotência](docs/payment-storage-design.md); o `order_id` é a chave de idempotência. |
+| Order–Payment | Implementado: [circuit breaker, retry e respostas](#order); [roteiro de integração](docs/order-payment-integration.md). |
+| Notification | Consome `OrderCreated` publicado após o pagamento; [roteiro](docs/payment-notification-validation.md). |
+| Infraestrutura e métricas | Payment no Compose, em `k8s/payment/` (Service ClusterIP e NetworkPolicy), no Prometheus, no Grafana e no CI/GHCR; [checklist](docs/payment-infrastructure-validation.md). |
+| Teste de carga | [k6/payment-resilience-test.js](./k6/payment-resilience-test.js), descrito em [como o correr e os resultados](#teste-de-carga-k6-da-parte-ii-circuit-breaker); [roteiro](docs/payment-load-test-validation.md). |
 
-Os comandos de stack, CI/CD e k6 abaixo descrevem a base existente da Parte I; não incluem automaticamente Payment. A Pessoa 1 é responsável por Order/CB/retry, a Pessoa 2 por Catalog/Notification/Payment e a Pessoa 3 por infraestrutura/monitorização/k6. Preparar roteiros não conclui as etapas 13–16.
+Responsabilidades: a Pessoa 1 ficou com Order/CB/retry, a Pessoa 2 com Catalog/Notification/Payment e a Pessoa 3 com infraestrutura/monitorização/k6.
 
-Payment disponibiliza POST /payments, POST /payments/configure-faults e GET /metrics na porta interna proposta 8004. A configuração substitui os dois campos obrigatórios: error_rate entre 0 e 1 e delay_seconds não negativo; ambos a zero repõem o funcionamento normal. As métricas são payment_requests_total{http_status} e payment_processing_duration_seconds. Consultar os roteiros antes de usar os endpoints no ambiente integrado.
+Payment disponibiliza `POST /payments`, `POST /payments/configure-faults` e `GET /metrics` na porta interna 8004 (`http://payment:8004`), sem exposição externa no Kubernetes. A configuração substitui `error_rate` (0 a 1) e `delay_seconds` (≥ 0); ambos a zero repõem o funcionamento normal, sem reiniciar o serviço. As métricas são `payment_requests_total{http_status}` e `payment_processing_duration_seconds`.
 
-### Integrações pendentes de Payment
-
-Etapa 13.1 preparada: [documento e roteiro de integração com Order](docs/order-payment-integration.md), para partilhar com a Pessoa 1. A integração real da etapa 13 aguarda a branch/commit com o novo cliente Payment e CB/retries, respetivos parâmetros e execução dos cenários conjuntos. Preparar o documento não conclui a integração. GET /metrics já expõe payment_requests_total e payment_processing_duration_seconds.
-
-A porta 8004 é a convenção local proposta. O endereço interno e a integração em Compose/Kubernetes serão alinhados com a Pessoa 3; esta versão não altera infraestrutura ou CI/CD.
-
-Consultar o [contrato HTTP](docs/payment-api-contract.md) e o [desenho de persistência e idempotência](docs/payment-storage-design.md), ainda como propostas para alinhamento com o grupo.
-
-Preparação da etapa 15.1: [documento e checklist de Compose, Kubernetes e métricas](docs/payment-infrastructure-validation.md) disponíveis para a Pessoa 3. A etapa 15 continua pendente da entrega da infraestrutura e validação conjunta; nenhuma configuração de infraestrutura foi alterada nesta preparação.
-
-### Teste de carga de Payment
-
-O [roteiro de participação no ensaio](docs/payment-load-test-validation.md) define a entrega da Pessoa 3: 50 POST /orders/s pelo Gateway, referência normal, 120 s de degradação por erros (error_rate=0.8, delay_seconds=0) ou atraso (error_rate=0, delay_seconds=10), e recuperação após reposição de ambos a zero. Cada perfil corresponde a uma execução independente. Durações de referência/recuperação e capacidade do gerador são registadas com o perfil real do CB antes de executar.
-
-A Pessoa 2 aplica e repõe a configuração, acompanha as métricas de Payment e valida pagamentos/Notification com evidência de Order. O contador inclui retries e diagnósticos diretos; os histogramas Payment e a latência de checkout medem camadas diferentes. Respostas de pedidos em curso podem chegar durante OPEN; a ausência de novas chamadas exige evidência do cliente Order. Métricas agregadas não comprovam sozinhas unicidade de cobrança ou causalidade de Notification.
-
-O cenário está implementado em [k6/payment-resilience-test.js](./k6/payment-resilience-test.js); ver [como o correr e os resultados](#teste-de-carga-k6-da-parte-ii-circuit-breaker).
+**Validação pendente:** registar neste README os resultados da execução conjunta (Compose e Kubernetes) do teste k6, com a evidência no Prometheus/Grafana da transição CLOSED → OPEN → HALF-OPEN → CLOSED e da descida da latência com o circuito aberto.
 
 ## Índice
 
@@ -71,8 +55,8 @@ Todo o tráfego externo entra pelo **API Gateway**, que comunica de forma síncr
 |---|---|---|
 | API Gateway | Ponto de entrada, encaminhamento e rate limiting de `POST /orders` | FastAPI, httpx, Redis |
 | Catalog | Metadados dos eventos (nome, local, data, preço base) | FastAPI, Pydantic, Faker |
-| Order | Criação e consulta de compras; publicação de `OrderCreated` | FastAPI, SQLite, aio-pika |
-| Payment | Simulação/persistência de pagamentos, falhas dinâmicas e métricas; integração pendente | FastAPI, SQLite, prometheus-client |
+| Order | Criação e consulta de compras; pagamento síncrono com circuit breaker e retry; publicação de `OrderCreated` após pagamento | FastAPI, SQLite, aio-pika |
+| Payment | Simulação/persistência de pagamentos (idempotente por `order_id`), falhas dinâmicas e métricas | FastAPI, SQLite, prometheus-client |
 | Notification | Consumo de `OrderCreated` e simulação do envio de email (100 ms) | FastAPI, aio-pika |
 | RabbitMQ | Fila durável `order_created` entre Order e Notification | RabbitMQ 3.13 |
 | Redis | Contadores partilhados do rate limiter | Redis 7.4 |
@@ -88,7 +72,7 @@ Os serviços usam Python 3.13 nas imagens Docker.
 ├── catalog/                # Serviço Catalog
 ├── order/                  # Serviço Order
 ├── notification/           # Serviço Notification
-├── payment/                # Payment; integração na stack pendente
+├── payment/                # Serviço Payment
 ├── rabbitmq/               # Plugins do RabbitMQ (Compose)
 ├── grafana/provisioning/   # Datasource e dashboards do Grafana (Compose)
 ├── k6/                     # Testes de carga
@@ -147,7 +131,7 @@ Os comandos deste documento são executados na raiz do repositório. Os blocos `
    docker compose logs notification | grep "Notification sent"
    ```
 
-   O Order responde `202 Accepted` com a compra no estado `PENDING`, e o Notification regista `Notification sent: order_id=<id> status=SENT`.
+   Com o pagamento aprovado, o Order responde `201 Created` com a compra `CONFIRMED`, e o Notification regista `Notification sent: order_id=<id> status=SENT`.
 
 ### Endereços
 
@@ -410,11 +394,11 @@ O workflow [ci.yml](./.github/workflows/ci.yml) corre em cada `push`, `pull_requ
 | Job | Função |
 |---|---|
 | `compose-and-k6` | Valida o `docker-compose.yml`, constrói as imagens, inicia a stack e corre os testes k6 |
-| `detect-service-changes` | Identifica os serviços alterados (`api-gateway/`, `catalog/`, `order/`, `notification/`) |
+| `detect-service-changes` | Identifica os serviços alterados (`api-gateway/`, `catalog/`, `order/`, `notification/`, `payment/`) |
 | `publish-service-images` | Constrói só as imagens alteradas e publica-as em `ghcr.io/<owner>/ticketmei-<serviço>:sha-<Git SHA>` |
 | `update-kubernetes-image-tags` | Atualiza a imagem nos Deployments correspondentes em `k8s/` e faz commit na branch |
 
-Em pull requests, as imagens são construídas mas não publicadas. Uma execução manual (`workflow_dispatch`) constrói e publica as quatro imagens.
+Em pull requests, as imagens são construídas mas não publicadas. Uma execução manual (`workflow_dispatch`) constrói e publica as cinco imagens.
 
 Para demonstrar uma atualização automática:
 
@@ -481,7 +465,7 @@ O código segue uma organização em camadas: `controller/`, `services/`, `repos
 
 | Método | Endpoint | Descrição |
 |---|---|---|
-| POST | `/orders` | Cria uma compra no estado `PENDING` e publica `OrderCreated`. Devolve `202 Accepted` |
+| POST | `/orders` | Cria a compra, pede o pagamento ao Payment e, se aprovado, passa a `CONFIRMED`, publica `OrderCreated` e devolve `201 Created` |
 | GET | `/orders/{order_id}` | Detalhe de uma compra (UUID). Devolve `404` se não existir |
 | GET | `/metrics` | Métricas Prometheus |
 
@@ -499,8 +483,10 @@ Corpo de `POST /orders`:
 A compra guardada tem `order_id`, `customer_id`, `event_id`, `quantity`, `email`, `created_at`, `total_amount` e `status` (`PENDING`, `CONFIRMED`, `CANCELLED` ou `FAILED`).
 
 - Pedidos inválidos ou acima de `MAX_TICKETS_PER_ORDER` bilhetes devolvem `422`.
-- A compra é gravada como `PENDING` antes de ser publicada no RabbitMQ.
-- Se a publicação falhar, a compra passa a `FAILED` e o serviço devolve `503`.
+- A compra é gravada como `PENDING` antes do pagamento. `CONFIRMED` e o evento `OrderCreated` são gravados na mesma transação (outbox) e publicados em `orders.exchange`.
+- Circuito OPEN: a compra passa a `FAILED` e o serviço devolve `503` com `{"error": "Payment system unavailable, try again later"}`, sem chamar o Payment.
+- Pagamento recusado: compra `FAILED` e `502`. Resultado desconhecido (timeout/erro de rede): compra mantida `PENDING` para reconciliação e `503` (`Payment result unknown`). Conflito de idempotência: `409`.
+- Se o evento não puder ser publicado, o evento fica pendente no outbox, é reenviado pelo worker de recuperação e o pedido devolve `503`.
 - O `total_amount` é calculado com o preço fixo `TICKET_PRICE_EUR`.
 
 | Variável | Omissão | Descrição |
@@ -510,12 +496,24 @@ A compra guardada tem `order_id`, `customer_id`, `event_id`, `quantity`, `email`
 | `MAX_TICKETS_PER_ORDER` | `10` | Máximo de bilhetes por compra |
 | `TICKET_PRICE_EUR` | `10.00` | Preço por bilhete |
 | `ORDER_DATABASE_PATH` | `data/orders.db` | Ficheiro SQLite (`/var/lib/order/orders.db` em Compose e Kubernetes) |
+| `PAYMENT_URL` | `http://payment:8004` | Endereço do Payment |
+| `PAYMENT_TIMEOUT` | `5.0` | Timeout (s) de cada chamada ao Payment |
+| `PAYMENT_MAX_ATTEMPTS` | `3` | Tentativas por pagamento (retry com jitter exponencial) |
+| `PAYMENT_RETRY_BASE_DELAY` / `PAYMENT_RETRY_MAX_DELAY` | `0.2` / `2.0` | Base e limite (s) do intervalo aleatório entre tentativas |
+| `CB_FAILURE_THRESHOLD` | `3` | Falhas ou respostas lentas consecutivas que abrem o circuito |
+| `CB_LATENCY_THRESHOLD` | `5` (`2` em Compose e Kubernetes) | Latência (s) a partir da qual uma resposta conta como falha; tem de ser inferior a `PAYMENT_TIMEOUT` |
+| `CB_RECOVERY_TIMEOUT` | `15` | Tempo (s) em OPEN antes de passar a HALF-OPEN |
+
+O circuito tem os estados CLOSED, OPEN e HALF-OPEN. Em HALF-OPEN só passa um pedido de teste: se for bem-sucedido e rápido fecha o circuito, caso contrário volta a OPEN. Com o circuito OPEN os retries são suspensos imediatamente.
 
 | Métrica | Tipo | Labels |
 |---|---|---|
 | `orders_initiated_total` | Counter | `status` |
 | `order_requests_total` | Counter | `method`, `endpoint`, `http_status` |
 | `order_request_duration_seconds` | Histogram | `endpoint` |
+| `circuit_breaker_state` | Gauge | 0 = CLOSED, 1 = OPEN, 2 = HALF-OPEN |
+| `circuit_breaker_fallbacks_total` | Counter | pedidos rejeitados pelo circuito |
+| `payment_client_requests_total` | Counter | `status`; só chamadas realmente enviadas ao Payment |
 
 ### Payment
 
@@ -823,9 +821,9 @@ Os cenários correm em sequência (cerca de 6 min 30 s no total, abaixo do limit
 | Cenário | Endpoint | Início | Carga | Thresholds |
 |---|---|---|---|---|
 | `events` | `GET /events` | 0 s | Rampa até 50 VUs, 4 min (2 min a subir, 1 min 30 s estável, 30 s a descer) | p95 < 10 s; mais de 99% de checks |
-| `orders` | `POST /orders` | 4 min 30 s | 1 VU, uma compra a cada 15 s, durante 1 min (4 compras) | p95 < 2 s; `202`, `PENDING`, `order_id` e valores devolvidos |
+| `orders` | `POST /orders` | 4 min 30 s | 1 VU, uma compra a cada 15 s, durante 1 min (4 compras) | p95 < 2 s; `201`, `CONFIRMED`, `order_id` e valores devolvidos |
 | `rate_limit` | `POST /orders` | 5 min 40 s | 6 pedidos em paralelo | Pelo menos um `429`; todas as respostas `422` ou `429` |
-| `queue_burst` | `POST /orders` **direto no Order** | 5 min 55 s | 20 compras/s durante 30 s (600 compras) | Mais de 95% de respostas `202` |
+| `queue_burst` | `POST /orders` **direto no Order** | 5 min 55 s | 20 compras/s durante 30 s (600 compras) | Mais de 95% de respostas `201` `CONFIRMED` |
 
 O cenário `rate_limit` usa pedidos inválidos (`quantity: 0`). Os pedidos dentro do limite são rejeitados pelo Order com `422`, e o excedente pelo Gateway com `429`. Assim, o teste não cria compras.
 
@@ -869,8 +867,8 @@ Estes pedidos usam a tag `type: error` e o k6 trata o código esperado como suce
 ```bash
 # Order (pytest)
 cd order
-python -m pip install -r requirements.txt pytest httpx
-python -m pytest tests -v
+python -m pip install -r requirements-dev.txt
+PYTHONPATH=. python -m pytest tests -v
 cd ..
 ```
 
@@ -932,7 +930,7 @@ O Gateway não guarda estado. O Redis guarda apenas contadores temporários, sem
 
 O diretório e o esquema são criados no lifespan, sem efeitos de escrita ao importar a aplicação. O arranque falha se a base não puder ser inicializada; não existe fallback para memória.
 
-SQLite usa WAL, synchronous=FULL, foreign_keys=ON e timeout de cinco segundos. Operações de base de dados executam em threads com ligações locais e transações curtas. `payment_orders` fixa o montante por compra; `payment_attempts` guarda tentativas concluídas, com índice que permite apenas um SUCCESS por compra. Não há limpeza automática. O diretório local `payment/data/` está ignorado pelo Git.
+SQLite usa WAL, synchronous=NORMAL (um crash do sistema operativo pode perder as últimas transações; a idempotência por order_id protege o retry), foreign_keys=ON e timeout de cinco segundos. Operações de base de dados executam em threads com ligações locais e transações curtas. `payment_orders` fixa o montante por compra; `payment_attempts` guarda tentativas concluídas, com índice que permite apenas um SUCCESS por compra. Não há limpeza automática. O diretório local `payment/data/` está ignorado pelo Git.
 
 Sucessos são recuperáveis após reinício usando o mesmo ficheiro. Preservar todo o diretório da base, incluindo ficheiros WAL auxiliares; não copiar apenas o .db de uma base ativa. Volumes e infraestrutura serão integrados com a Pessoa 3.
 

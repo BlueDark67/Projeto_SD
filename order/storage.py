@@ -19,6 +19,64 @@ DATABASE_PATH = os.getenv(
 )
 
 
+# Bases de dados cujo esquema e journal WAL ja foram preparados neste processo.
+_initialized_paths: set[str] = set()
+
+# Ligacao inativa mantida aberta por base de dados: sem ela, cada fecho da
+# ultima ligacao faz checkpoint e apaga o WAL (~10 ms por operacao em Docker).
+_keeper_connections: dict[str, sqlite3.Connection] = {}
+
+
+def _initialize_schema(connection: sqlite3.Connection) -> None:
+
+    # WAL e persistente no ficheiro; evita um fsync completo por commit.
+    connection.execute("PRAGMA journal_mode = WAL")
+
+    connection.execute(
+        """
+        CREATE TABLE IF NOT EXISTS orders (
+            order_id TEXT PRIMARY KEY,
+            customer_id TEXT NOT NULL,
+            event_id INTEGER NOT NULL,
+            quantity INTEGER NOT NULL,
+            email TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            total_amount TEXT NOT NULL,
+            status TEXT NOT NULL
+        )
+        """
+    )
+
+    connection.execute(
+        """
+        CREATE TABLE IF NOT EXISTS outbox_events (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            order_id TEXT NOT NULL,
+            event_type TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            published_at TEXT,
+
+            UNIQUE(order_id, event_type),
+
+            FOREIGN KEY(order_id)
+                REFERENCES orders(order_id)
+                ON DELETE CASCADE
+        )
+        """
+    )
+
+    # Eventos pendentes: consulta feita a cada pedido.
+    connection.execute(
+        """
+        CREATE INDEX IF NOT EXISTS idx_outbox_pending
+        ON outbox_events(id)
+        WHERE published_at IS NULL
+        """
+    )
+
+    connection.commit()
+
+
 def _connect() -> sqlite3.Connection:
 
     if DATABASE_PATH != ":memory:":
@@ -40,40 +98,29 @@ def _connect() -> sqlite3.Connection:
             "PRAGMA foreign_keys = ON"
         )
 
+        # Em WAL, NORMAL nao perde consistencia; so as
+        # ultimas transacoes se o sistema (nao o processo) falhar.
         connection.execute(
-            """
-            CREATE TABLE IF NOT EXISTS orders (
-                order_id TEXT PRIMARY KEY,
-                customer_id TEXT NOT NULL,
-                event_id INTEGER NOT NULL,
-                quantity INTEGER NOT NULL,
-                email TEXT NOT NULL,
-                created_at TEXT NOT NULL,
-                total_amount TEXT NOT NULL,
-                status TEXT NOT NULL
-            )
-            """
+            "PRAGMA synchronous = NORMAL"
         )
 
-        connection.execute(
-            """
-            CREATE TABLE IF NOT EXISTS outbox_events (
-                id INTEGER PRIMARY KEY AUTOINCREMENT,
-                order_id TEXT NOT NULL,
-                event_type TEXT NOT NULL,
-                created_at TEXT NOT NULL,
-                published_at TEXT,
+        # ":memory:" e uma base nova a cada ligacao.
+        if (
+            DATABASE_PATH == ":memory:"
+            or DATABASE_PATH not in _initialized_paths
+        ):
+            _initialize_schema(connection)
+            _initialized_paths.add(DATABASE_PATH)
 
-                UNIQUE(order_id, event_type),
-
-                FOREIGN KEY(order_id)
-                    REFERENCES orders(order_id)
-                    ON DELETE CASCADE
-            )
-            """
-        )
-
-        connection.commit()
+            if DATABASE_PATH != ":memory:":
+                keeper = sqlite3.connect(
+                    DATABASE_PATH,
+                    check_same_thread=False,
+                )
+                keeper.execute(
+                    "SELECT 1 FROM sqlite_master"
+                ).fetchall()
+                _keeper_connections[DATABASE_PATH] = keeper
 
         return connection
 

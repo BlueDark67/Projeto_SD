@@ -38,6 +38,8 @@ from monitoring.metrics import (
     order_requests_total,
     orders_initiated_total,
 )
+from clients.payment_client import close_payment_client
+from messaging.publisher import close_publisher
 from resilience.circuit_breaker import CircuitOpenError
 from services.outbox_dispatcher import (
     dispatch_pending_outbox_events,
@@ -68,6 +70,9 @@ async def lifespan(app: FastAPI):
 
         except asyncio.CancelledError:
             pass
+
+        await close_publisher()
+        await close_payment_client()
 
 
 app = FastAPI(
