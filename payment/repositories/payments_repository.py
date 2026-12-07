@@ -22,7 +22,8 @@ class PaymentsRepository:
         try:
             connection.row_factory = sqlite3.Row
             connection.execute("PRAGMA foreign_keys=ON")
-            connection.execute("PRAGMA synchronous=FULL")
+            # WAL + NORMAL: um crash do SO pode perder as ultimas transacoes; o order_id garante idempotencia no retry.
+            connection.execute("PRAGMA synchronous=NORMAL")
             yield connection
         finally:
             connection.close()

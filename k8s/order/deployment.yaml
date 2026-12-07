@@ -22,7 +22,7 @@ spec:
       enableServiceLinks: false
       containers:
         - name: order
-          image: ghcr.io/bluedark67/ticketmei-order:sha-2ebb129e110982242df13627c8307efdfeaaadf6
+          image: ghcr.io/bluedark67/ticketmei-order:sha-935d72a2786f232faaa724cf2e66553dd45e830f
           imagePullPolicy: IfNotPresent
           ports:
             - name: http
