@@ -86,6 +86,13 @@ class InventoryRepository:
             ).fetchone()
         return Stock.model_validate(dict(row)) if row else None
 
+    def list_stock(self) -> list[Stock]:
+        with self._connection() as connection:
+            rows = connection.execute(
+                "SELECT event_id, total_tickets, available_tickets FROM stock",
+            ).fetchall()
+        return [Stock.model_validate(dict(row)) for row in rows]
+
     def reserve(self, request: ReserveRequest) -> Reservation:
         order_id = str(request.order_id)
         reservation = Reservation(**request.model_dump(), status="RESERVED")

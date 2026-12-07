@@ -1,6 +1,6 @@
 # Contrato HTTP — Order → Inventory
 
-Estado: **proposta para alinhar com a Pessoa 1**, preparada em 07/12/2026 para a Parte II, Fase 2. `stock`, consulta, `reserve` e `release` estão implementados em `inventory/`; as métricas ainda não. Falta a aprovação do grupo.
+Estado: **proposta para alinhar com a Pessoa 1**, preparada em 07/12/2026 para a Parte II, Fase 2. `stock`, consulta, `reserve`, `release` e métricas estão implementados em `inventory/`. Falta a aprovação do grupo.
 
 Os endpoints e os campos `event_id`, `total_tickets` e `available_tickets` são os do enunciado. Os códigos HTTP, as regras de repetição e os nomes das métricas são decisões do projeto.
 
@@ -91,7 +91,7 @@ Formato Prometheus.
 | `inventory_request_duration_seconds` | Histogram | `method`, `route` |
 | `inventory_available_tickets` | Gauge | `event_id` |
 
-`route` é o modelo da rota (por exemplo `/inventory/{event_id}`), não o caminho pedido.
+`route` é o modelo da rota (por exemplo `/inventory/{event_id}`), não o caminho pedido; caminhos sem rota ficam em `unmatched`. Os scrapes a `/metrics` não são contados. O gauge de stock é lido da base em cada scrape.
 
 ## Por confirmar com o grupo
 
