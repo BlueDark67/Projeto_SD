@@ -1,30 +1,9 @@
-import tempfile
 import unittest
-from pathlib import Path
 
-import httpx
-
-from main import create_app
+from support import InventoryTestCase
 
 
-class StockTests(unittest.IsolatedAsyncioTestCase):
-    async def asyncSetUp(self):
-        self.temp = tempfile.TemporaryDirectory()
-        self.addCleanup(self.temp.cleanup)
-        self.app = create_app(database_path=Path(self.temp.name) / "inventory.db")
-        lifespan = self.app.router.lifespan_context(self.app)
-        await lifespan.__aenter__()
-        self.addAsyncCleanup(lifespan.__aexit__, None, None, None)
-        self.client = httpx.AsyncClient(
-            transport=httpx.ASGITransport(app=self.app), base_url="http://inventory",
-        )
-        self.addAsyncCleanup(self.client.aclose)
-
-    async def set_stock(self, event_id, total_tickets):
-        return await self.client.post("/inventory/stock", json={
-            "event_id": event_id, "total_tickets": total_tickets,
-        })
-
+class StockTests(InventoryTestCase):
     async def test_set_stock_then_read_it(self):
         expected = {"event_id": 1, "total_tickets": 20, "available_tickets": 20}
         created = await self.set_stock(1, 20)
