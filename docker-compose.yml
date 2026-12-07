@@ -137,6 +137,13 @@ services:
       retries: 5
       start_period: 20s
 
+  inventory:
+    build: ./inventory
+    volumes:
+      - inventory-data:/var/lib/inventory
+    networks:
+      - ticketmei-net
+
   order:
     build: ./order
     container_name: order
@@ -200,6 +207,7 @@ services:
       - order
       - notification
       - payment
+      - inventory
       - rabbitmq
       - cadvisor
     command:
@@ -260,5 +268,6 @@ volumes:
   rabbitmq-data:
   order-data:
   payment-data:
+  inventory-data:
   prometheus-data:
   grafana-data:

@@ -691,7 +691,9 @@ Contrato da mensagem publicada pelo Order:
 
 Guarda o stock de bilhetes por evento (`event_id`, `total_tickets`, `available_tickets`) na sua própria base SQLite. Porta interna 8005. Pedidos, respostas e códigos de erro estão no [contrato HTTP](docs/inventory-api-contract.md).
 
-Em Kubernetes, o Service interno `inventory:8005` aceita ligações dos pods Order e Prometheus no namespace `ticketmei`. O Prometheus descobre `/metrics` pelas anotações do pod. A integração do checkout no Order e a inclusão do Inventory no Compose continuam pendentes.
+Em Compose, o Inventory está disponível em `inventory:8005` na rede interna. Em Kubernetes, a NetworkPolicy permite ligações dos pods Order e Prometheus no namespace `ticketmei`. Nos dois ambientes, o Prometheus recolhe `/metrics` a cada 5 segundos. A consulta `up{job=~"inventory|order"}` deve devolver 1 para cada alvo ativo. Em Kubernetes, os alvos são descobertos pelas anotações dos pods.
+
+As métricas `saga_transactions_initiated_total`, `saga_transactions_success_total`, `saga_transactions_aborted_total` e `saga_compensations_executed_total` pertencem ao orquestrador. Serão recolhidas pelo job `order` assim que o Order as expuser em `/metrics`. A implementação atual do checkout ainda não executa a Saga.
 
 O CI publica a imagem `ticketmei-inventory` no GHCR com a etiqueta `sha-<Git SHA>` e atualiza `k8s/inventory/deployment.yaml`. O Argo CD sincroniza o manifesto em `main`. Para o primeiro arranque, o cluster precisa de acesso de leitura ao pacote GHCR e de armazenamento para o PVC de 1 Gi. Com o contexto global selecionado, verificar a imagem, o arranque e o volume:
 
@@ -1015,7 +1017,7 @@ A suite completa usa o comando da secção anterior, com requirements-dev.txt. O
 |---|---|---|---|
 | Payment | Pagamentos (SQLite), incluindo WAL/SHM em /var/lib/payment | PVC ainda por integrar | Volume na stack ainda por integrar; volume nomeado validado isoladamente |
 | Order | Compras (SQLite) | PVC `order-data` (1 GiB) | Volume `order-data` |
-| Inventory | Stock e reservas (SQLite), em /var/lib/inventory | PVC `inventory-data` (1 Gi) | Volume ainda por integrar |
+| Inventory | Stock e reservas (SQLite), em /var/lib/inventory | PVC `inventory-data` (1 Gi) | Volume `inventory-data` |
 | RabbitMQ | Estado do broker e mensagens duráveis | PVC `data-rabbitmq-0` (1 GiB), retido se o StatefulSet for removido | Volume `rabbitmq-data` |
 | Prometheus | Séries temporais (7 dias no Kubernetes) | PVC `prometheus-data` (2 GiB) | Volume `prometheus-data` |
 | Grafana | Utilizadores e estado | PVC `grafana-data` (1 GiB) | Volume `grafana-data` |

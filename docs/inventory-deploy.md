@@ -2,7 +2,7 @@
 
 Para: Pessoa 3 (infraestrutura). Data: 07/12/2026.
 
-Os manifestos Kubernetes e a publicação pelo CI já estão configurados no repositório. A secção Kubernetes abaixo regista a proposta original. Os ficheiros em `k8s/inventory/` incluem também o ConfigMap do caminho SQLite. A integração em Compose e o carregamento de stock no teste k6 continuam pendentes.
+O repositório já inclui o Inventory no Compose, na recolha do Prometheus, nos manifestos Kubernetes e na publicação pelo CI. Os exemplos abaixo registam a proposta original. A configuração atual do Compose mantém a porta 8005 interna e usa o healthcheck do Dockerfile. Os ficheiros em `k8s/inventory/` incluem também o ConfigMap do caminho SQLite. O carregamento de stock no teste k6 continua pendente.
 
 Resumo: porta 8005, uma réplica e um processo (SQLite), volume em `/var/lib/inventory`, utilizador 10001. O Dockerfile já define `INVENTORY_DATABASE_PATH`.
 
