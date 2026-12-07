@@ -74,7 +74,7 @@ Todo o tráfego externo entra pelo **API Gateway**, que comunica de forma síncr
 | Catalog | Metadados dos eventos (nome, local, data, preço base) | FastAPI, Pydantic, Faker |
 | Order | Criação e consulta de compras; pagamento síncrono com circuit breaker e retry; publicação de `OrderCreated` após pagamento | FastAPI, SQLite, aio-pika |
 | Payment | Simulação/persistência de pagamentos (idempotente por `order_id`), falhas dinâmicas e métricas | FastAPI, SQLite, prometheus-client |
-| Inventory | Stock de bilhetes, reserva e libertação idempotentes por `order_id` ([ainda não integrado na stack](#inventory)) | FastAPI, SQLite, prometheus-client |
+| Inventory | Stock de bilhetes, reserva e libertação idempotentes por `order_id` ([Inventory](#inventory)) | FastAPI, SQLite, prometheus-client |
 | Notification | Consumo de `OrderCreated` e simulação do envio de email (100 ms) | FastAPI, aio-pika |
 | RabbitMQ | Fila durável `order_created` entre Order e Notification | RabbitMQ 3.13 |
 | Redis | Contadores partilhados do rate limiter | Redis 7.4 |
@@ -691,7 +691,15 @@ Contrato da mensagem publicada pelo Order:
 
 Guarda o stock de bilhetes por evento (`event_id`, `total_tickets`, `available_tickets`) na sua própria base SQLite. Porta interna 8005. Pedidos, respostas e códigos de erro estão no [contrato HTTP](docs/inventory-api-contract.md).
 
-**Estado:** o serviço está implementado e testado isoladamente. Ainda não está no Compose, em `k8s/`, no Prometheus nem no CI, e o Order ainda não o chama.
+Em Kubernetes, o Service interno `inventory:8005` aceita ligações dos pods Order e Prometheus no namespace `ticketmei`. O Prometheus descobre `/metrics` pelas anotações do pod. A integração do checkout no Order e a inclusão do Inventory no Compose continuam pendentes.
+
+O CI publica a imagem `ticketmei-inventory` no GHCR com a etiqueta `sha-<Git SHA>` e atualiza `k8s/inventory/deployment.yaml`. O Argo CD sincroniza o manifesto em `main`. Para o primeiro arranque, o cluster precisa de acesso de leitura ao pacote GHCR e de armazenamento para o PVC de 1 Gi. Com o contexto global selecionado, verificar a imagem, o arranque e o volume:
+
+```sh
+kubectl -n ticketmei get deployment inventory -o jsonpath='{.spec.template.spec.containers[0].image}'
+kubectl -n ticketmei rollout status deployment/inventory --timeout=180s
+kubectl -n ticketmei get pvc inventory-data
+```
 
 | Endpoint | Função |
 |---|---|
@@ -1007,7 +1015,7 @@ A suite completa usa o comando da secção anterior, com requirements-dev.txt. O
 |---|---|---|---|
 | Payment | Pagamentos (SQLite), incluindo WAL/SHM em /var/lib/payment | PVC ainda por integrar | Volume na stack ainda por integrar; volume nomeado validado isoladamente |
 | Order | Compras (SQLite) | PVC `order-data` (1 GiB) | Volume `order-data` |
-| Inventory | Stock e reservas (SQLite), em /var/lib/inventory | PVC ainda por integrar | Volume ainda por integrar |
+| Inventory | Stock e reservas (SQLite), em /var/lib/inventory | PVC `inventory-data` (1 Gi) | Volume ainda por integrar |
 | RabbitMQ | Estado do broker e mensagens duráveis | PVC `data-rabbitmq-0` (1 GiB), retido se o StatefulSet for removido | Volume `rabbitmq-data` |
 | Prometheus | Séries temporais (7 dias no Kubernetes) | PVC `prometheus-data` (2 GiB) | Volume `prometheus-data` |
 | Grafana | Utilizadores e estado | PVC `grafana-data` (1 GiB) | Volume `grafana-data` |

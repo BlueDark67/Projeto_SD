@@ -2,7 +2,7 @@
 
 Para: Pessoa 3 (infraestrutura). Data: 07/12/2026.
 
-**Estado: nada disto foi aplicado nem testado em Compose, Kubernetes ou CI.** O Inventory precisa de estar em `main` antes destas alterações, porque o `build: ./inventory` depende da pasta.
+Os manifestos Kubernetes e a publicação pelo CI já estão configurados no repositório. A secção Kubernetes abaixo regista a proposta original. Os ficheiros em `k8s/inventory/` incluem também o ConfigMap do caminho SQLite. A integração em Compose e o carregamento de stock no teste k6 continuam pendentes.
 
 Resumo: porta 8005, uma réplica e um processo (SQLite), volume em `/var/lib/inventory`, utilizador 10001. O Dockerfile já define `INVENTORY_DATABASE_PATH`.
 

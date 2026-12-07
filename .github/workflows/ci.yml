@@ -74,6 +74,10 @@ jobs:
             payment:
               - 'payment/**'
               - 'k8s/payment/deployment.yaml'
+            inventory:
+              - 'inventory/**'
+              - 'k8s/inventory/deployment.yaml'
+              - '.github/workflows/ci.yml'
 
       - name: Build service matrix
         id: matrix
@@ -83,10 +87,11 @@ jobs:
           ORDER_CHANGED: ${{ steps.filter.outputs.order }}
           NOTIFICATION_CHANGED: ${{ steps.filter.outputs.notification }}
           PAYMENT_CHANGED: ${{ steps.filter.outputs.payment }}
+          INVENTORY_CHANGED: ${{ steps.filter.outputs.inventory }}
         shell: bash
         run: |
           if [[ "$GITHUB_EVENT_NAME" == "workflow_dispatch" ]]; then
-            services='[{"service":"api-gateway","image":"ticketmei-gateway"},{"service":"catalog","image":"ticketmei-catalog"},{"service":"order","image":"ticketmei-order"},{"service":"notification","image":"ticketmei-notification"},{"service":"payment","image":"ticketmei-payment"}]'
+            services='[{"service":"api-gateway","image":"ticketmei-gateway"},{"service":"catalog","image":"ticketmei-catalog"},{"service":"order","image":"ticketmei-order"},{"service":"notification","image":"ticketmei-notification"},{"service":"payment","image":"ticketmei-payment"},{"service":"inventory","image":"ticketmei-inventory"}]'
           else
             services=$(jq -cn \
               --arg gateway "$API_GATEWAY_CHANGED" \
@@ -94,12 +99,14 @@ jobs:
               --arg order "$ORDER_CHANGED" \
               --arg notification "$NOTIFICATION_CHANGED" \
               --arg payment "$PAYMENT_CHANGED" \
+              --arg inventory "$INVENTORY_CHANGED" \
               '[
                 if $gateway == "true" then {"service":"api-gateway","image":"ticketmei-gateway"} else empty end,
                 if $catalog == "true" then {"service":"catalog","image":"ticketmei-catalog"} else empty end,
                 if $order == "true" then {"service":"order","image":"ticketmei-order"} else empty end,
                 if $notification == "true" then {"service":"notification","image":"ticketmei-notification"} else empty end,
-                if $payment == "true" then {"service":"payment","image":"ticketmei-payment"} else empty end
+                if $payment == "true" then {"service":"payment","image":"ticketmei-payment"} else empty end,
+                if $inventory == "true" then {"service":"inventory","image":"ticketmei-inventory"} else empty end
               ]')
           fi
 
@@ -196,6 +203,7 @@ jobs:
               "order": ("k8s/order/deployment.yaml", "ticketmei-order"),
               "notification": ("k8s/notification/deployment.yaml", "ticketmei-notification"),
               "payment": ("k8s/payment/deployment.yaml", "ticketmei-payment"),
+              "inventory": ("k8s/inventory/deployment.yaml", "ticketmei-inventory"),
           }
           owner = os.environ["IMAGE_OWNER"].lower()
           tag = os.environ["IMAGE_TAG"]
@@ -235,7 +243,7 @@ jobs:
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add k8s/gateway/deployment.yaml k8s/catalog/deployment.yaml k8s/order/deployment.yaml k8s/notification/deployment.yaml k8s/payment/deployment.yaml
+          git add k8s/gateway/deployment.yaml k8s/catalog/deployment.yaml k8s/order/deployment.yaml k8s/notification/deployment.yaml k8s/payment/deployment.yaml k8s/inventory/deployment.yaml
 
           if git diff --cached --quiet; then
             echo "Kubernetes manifests already reference ${IMAGE_TAG}; nothing to commit."
