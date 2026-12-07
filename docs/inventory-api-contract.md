@@ -1,6 +1,6 @@
 # Contrato HTTP — Order → Inventory
 
-Estado: **proposta para alinhar com a Pessoa 1**, preparada em 07/12/2026 para a Parte II, Fase 2. Define o comportamento a implementar; ainda não há código nem aprovação do grupo.
+Estado: **proposta para alinhar com a Pessoa 1**, preparada em 07/12/2026 para a Parte II, Fase 2. `stock`, consulta, `reserve` e `release` estão implementados em `inventory/`; as métricas ainda não. Falta a aprovação do grupo.
 
 Os endpoints e os campos `event_id`, `total_tickets` e `available_tickets` são os do enunciado. Os códigos HTTP, as regras de repetição e os nomes das métricas são decisões do projeto.
 
