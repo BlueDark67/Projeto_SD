@@ -682,7 +682,7 @@ Guarda o stock de bilhetes por evento (`event_id`, `total_tickets`, `available_t
 | `POST /inventory/reserve` | Reserva bilhetes para um `order_id` |
 | `POST /inventory/release` | Devolve os bilhetes de um `order_id` (compensação da Saga) |
 | `GET /inventory/{event_id}` | Consulta o stock de um evento |
-| `POST /inventory/stock` | Define o stock de um evento e apaga as reservas desse evento |
+| `POST /inventory/stock` | Define o stock de um evento e apaga as reservas ativas desse evento |
 | `GET /metrics` | `inventory_requests_total`, `inventory_request_duration_seconds` e `inventory_available_tickets` |
 
 A reserva é uma transação `BEGIN IMMEDIATE` com um `UPDATE` condicional (`WHERE available_tickets >= ?`), por isso não há overbooking com pedidos concorrentes. Um `CHECK` na base garante `0 <= available_tickets <= total_tickets`. Um `release` de um `order_id` desconhecido fica registado, para recusar um `reserve` atrasado.
@@ -711,6 +711,8 @@ Com o Catalog (porta 8001) e o Inventory a correr, a partir de `inventory/`:
 ```
 
 O primeiro comando define o stock apenas dos eventos do Catalog que ainda não o têm. O segundo repõe ainda o evento 1 com 20 bilhetes (`--test-tickets` altera o número), para o teste k6 da Saga. Os endereços vêm de `CATALOG_URL` e `INVENTORY_URL`; por omissão usam `127.0.0.1`, porque no Windows `localhost` atrasa cada pedido cerca de 2 s.
+
+Correr o carregamento à mão, nunca duas vezes em simultâneo nem com vendas em curso: criar o stock é uma reposição completa, por isso uma segunda execução pode apagar reservas feitas entretanto. Antes de o automatizar no cluster, o Inventory precisa de uma operação que só crie o stock se ele não existir.
 
 ## Monitorização
 
@@ -948,7 +950,7 @@ Inventory usa o seu próprio ambiente (`requirements-dev.txt`). A partir de `inv
 .venv/Scripts/python.exe -m unittest discover -s tests -v
 ```
 
-São 37 testes: stock, reserva, libertação, idempotência, concorrência (50 pedidos para 20 bilhetes), métricas e carregamento do stock. Correm em processo, sem servidor nem serviços externos.
+São 41 testes: stock, reserva, libertação, idempotência, concorrência (50 pedidos para 20 bilhetes), métricas e carregamento do stock. Correm em processo, sem servidor nem serviços externos.
 
 ### Testes dos modelos de Payment
 
