@@ -1,6 +1,7 @@
-"""Carrega o stock do Inventory a partir da API do Catalog.
+"""Load Inventory stock from the Catalog API.
 
-So cria eventos sem stock; --test-event-id repoe esse evento (apaga as reservas).
+Only events without stock are created; --test-event-id resets that event
+(its active reservations are deleted). Do not run two copies at once.
 """
 import argparse
 import json
@@ -30,7 +31,7 @@ def seed(
     test_tickets: int = 20,
     request=http_json,
 ) -> int:
-    """Devolve o numero de eventos cujo stock foi definido."""
+    """Return the number of events whose stock was set."""
 
     def call(method, url, body=None, expected=(200,)):
         status, data = request(method, url, body)
@@ -64,11 +65,11 @@ def main():
     parser.add_argument(
         "--inventory-url", default=os.getenv("INVENTORY_URL", "http://127.0.0.1:8005"),
     )
-    parser.add_argument("--test-event-id", type=int, help="repor este evento para o teste k6")
+    parser.add_argument("--test-event-id", type=int, help="reset this event for the k6 test")
     parser.add_argument("--test-tickets", type=int, default=20)
     args = parser.parse_args()
     count = seed(args.catalog_url, args.inventory_url, args.test_event_id, args.test_tickets)
-    print(f"Stock definido para {count} eventos")
+    print(f"Stock set for {count} events")
 
 
 if __name__ == "__main__":

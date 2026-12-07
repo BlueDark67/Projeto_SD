@@ -19,7 +19,7 @@ class InventoryMetricsMiddleware:
         started = False
 
         def record(status: int) -> None:
-            # O modelo da rota, nao o caminho, para nao criar uma serie por evento.
+            # Route template, not the path, to avoid one series per event.
             route = getattr(scope.get("route"), "path", "unmatched")
             self.metrics.record_response(
                 scope["method"], route, status, perf_counter() - start_time,

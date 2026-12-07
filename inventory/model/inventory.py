@@ -3,7 +3,7 @@ from uuid import UUID
 from pydantic import BaseModel, Field
 
 
-# Limite para que valores enormes deem 422 em vez de rebentarem no SQLite.
+# Upper bound so that huge values give 422 instead of overflowing SQLite.
 MAX_INTEGER = 2_147_483_647
 
 
