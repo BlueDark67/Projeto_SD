@@ -20,6 +20,7 @@ COPY model/ ./model/
 COPY services/ ./services/
 COPY repositories/ ./repositories/
 COPY monitoring/ ./monitoring/
+COPY seeds/ ./seeds/
 
 USER appuser
 
