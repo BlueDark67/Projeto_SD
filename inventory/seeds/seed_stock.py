@@ -60,9 +60,9 @@ def seed(
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--catalog-url", default=os.getenv("CATALOG_URL", "http://localhost:8001"))
+    parser.add_argument("--catalog-url", default=os.getenv("CATALOG_URL", "http://127.0.0.1:8001"))
     parser.add_argument(
-        "--inventory-url", default=os.getenv("INVENTORY_URL", "http://localhost:8005"),
+        "--inventory-url", default=os.getenv("INVENTORY_URL", "http://127.0.0.1:8005"),
     )
     parser.add_argument("--test-event-id", type=int, help="repor este evento para o teste k6")
     parser.add_argument("--test-tickets", type=int, default=20)
