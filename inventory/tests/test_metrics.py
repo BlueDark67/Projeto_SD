@@ -1,4 +1,6 @@
+import sqlite3
 import unittest
+from unittest.mock import patch
 from uuid import uuid4
 
 from support import InventoryTestCase
@@ -45,6 +47,16 @@ class MetricsTests(InventoryTestCase):
             "inventory_request_duration_seconds_count", method="POST", route="/inventory/stock",
         )
         self.assertEqual(count, 1)
+
+    async def test_failed_stock_read_keeps_the_other_metrics(self):
+        await self.set_stock(1, 20)
+        repository = self.app.state.metrics.repository
+        error = sqlite3.OperationalError("disk I/O error")
+        with patch.object(repository, "list_stock", side_effect=error), self.assertLogs(level="ERROR"):
+            response = await self.client.get("/metrics")
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("inventory_requests_total{", response.text)
+        self.assertNotIn("inventory_available_tickets{", response.text)
 
     async def test_scrapes_are_not_counted(self):
         await self.client.get("/metrics")

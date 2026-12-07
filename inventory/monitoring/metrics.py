@@ -1,6 +1,11 @@
+import logging
+import sqlite3
+
 from prometheus_client import CollectorRegistry, Counter, Histogram
 from prometheus_client.core import GaugeMetricFamily
 
+
+logger = logging.getLogger(__name__)
 
 DURATION_BUCKETS = (
     0.005, 0.01, 0.025, 0.05, 0.075, 0.1,
@@ -28,14 +33,18 @@ class InventoryMetrics:
         self.registry.register(self)
 
     def collect(self):
-        # Lido da base em cada scrape: nunca fica desatualizado, nem apos reinicio.
+        # Read from the database on every scrape: never stale, also after a restart.
         gauge = GaugeMetricFamily(
             "inventory_available_tickets", "Tickets still available per event",
             labels=["event_id"],
         )
         if self.repository is not None:
-            for stock in self.repository.list_stock():
-                gauge.add_metric([str(stock.event_id)], stock.available_tickets)
+            try:
+                for stock in self.repository.list_stock():
+                    gauge.add_metric([str(stock.event_id)], stock.available_tickets)
+            except (OSError, sqlite3.Error):
+                # The request counters must stay visible while the database is failing.
+                logger.exception("Could not read stock for metrics")
         yield gauge
 
     def record_response(self, method: str, route: str, status: int, duration_seconds: float) -> None:
