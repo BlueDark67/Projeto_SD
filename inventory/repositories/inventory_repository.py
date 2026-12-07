@@ -24,7 +24,7 @@ class InventoryRepository:
         connection = sqlite3.connect(self.database_path, timeout=5, isolation_level=None)
         try:
             connection.row_factory = sqlite3.Row
-            # WAL + NORMAL: um crash do SO pode perder as ultimas transacoes.
+            # WAL + NORMAL: an OS crash can lose the latest transactions.
             connection.execute("PRAGMA synchronous=NORMAL")
             yield connection
         finally:
@@ -55,7 +55,7 @@ class InventoryRepository:
                         CHECK (available_tickets BETWEEN 0 AND total_tickets)
                     )
                 """)
-                # event_id e quantity sao nulos no release de um order_id desconhecido.
+                # event_id and quantity are null when an unknown order_id is released.
                 connection.execute("""
                     CREATE TABLE IF NOT EXISTS reservations (
                         order_id TEXT PRIMARY KEY NOT NULL,
@@ -75,7 +75,11 @@ class InventoryRepository:
                         total_tickets = excluded.total_tickets,
                         available_tickets = excluded.available_tickets
                 """, (event_id, total_tickets, total_tickets))
-                connection.execute("DELETE FROM reservations WHERE event_id = ?", (event_id,))
+                # Released rows stay, so a late reserve for them is still refused.
+                connection.execute(
+                    "DELETE FROM reservations WHERE event_id = ? AND status = 'RESERVED'",
+                    (event_id,),
+                )
         return Stock(event_id=event_id, total_tickets=total_tickets, available_tickets=total_tickets)
 
     def get_stock(self, event_id: int) -> Stock | None:
@@ -97,7 +101,7 @@ class InventoryRepository:
         order_id = str(request.order_id)
         reservation = Reservation(**request.model_dump(), status="RESERVED")
         with self._connection() as connection:
-            # BEGIN IMMEDIATE: uma so escrita de cada vez, mesmo entre processos.
+            # BEGIN IMMEDIATE: one writer at a time, also across processes.
             with self._transaction(connection):
                 row = connection.execute(
                     "SELECT event_id, quantity, status FROM reservations WHERE order_id = ?",
@@ -139,7 +143,7 @@ class InventoryRepository:
                     (key,),
                 ).fetchone()
                 if row is None:
-                    # Fica registado para recusar um reserve que chegue atrasado.
+                    # Recorded so that a late reserve is refused.
                     connection.execute(
                         "INSERT INTO reservations (order_id, status) VALUES (?, 'RELEASED')",
                         (key,),
