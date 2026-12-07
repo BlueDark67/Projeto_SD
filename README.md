@@ -34,6 +34,7 @@ Payment disponibiliza `POST /payments`, `POST /payments/configure-faults` e `GET
 - [CI/CD](#cicd)
 - [Serviços](#serviços)
   - [Payment: API, modelos e falhas](#payment)
+  - [Inventory: stock e reservas](#inventory)
 - [Monitorização](#monitorização)
   - [Métricas de Payment](#métricas-de-payment)
 - [Testes](#testes)
@@ -57,6 +58,7 @@ Todo o tráfego externo entra pelo **API Gateway**, que comunica de forma síncr
 | Catalog | Metadados dos eventos (nome, local, data, preço base) | FastAPI, Pydantic, Faker |
 | Order | Criação e consulta de compras; pagamento síncrono com circuit breaker e retry; publicação de `OrderCreated` após pagamento | FastAPI, SQLite, aio-pika |
 | Payment | Simulação/persistência de pagamentos (idempotente por `order_id`), falhas dinâmicas e métricas | FastAPI, SQLite, prometheus-client |
+| Inventory | Stock de bilhetes, reserva e libertação idempotentes por `order_id` ([ainda não integrado na stack](#inventory)) | FastAPI, SQLite, prometheus-client |
 | Notification | Consumo de `OrderCreated` e simulação do envio de email (100 ms) | FastAPI, aio-pika |
 | RabbitMQ | Fila durável `order_created` entre Order e Notification | RabbitMQ 3.13 |
 | Redis | Contadores partilhados do rate limiter | Redis 7.4 |
@@ -73,6 +75,7 @@ Os serviços usam Python 3.13 nas imagens Docker.
 ├── order/                  # Serviço Order
 ├── notification/           # Serviço Notification
 ├── payment/                # Serviço Payment
+├── inventory/              # Serviço Inventory
 ├── rabbitmq/               # Plugins do RabbitMQ (Compose)
 ├── grafana/provisioning/   # Datasource e dashboards do Grafana (Compose)
 ├── k6/                     # Testes de carga
@@ -668,6 +671,49 @@ Contrato da mensagem publicada pelo Order:
 | `notifications_processed_total` | Counter | `status` (`SENT`, `FAILED`) |
 | `notification_processing_duration_seconds` | Histogram | — |
 
+### Inventory
+
+Guarda o stock de bilhetes por evento (`event_id`, `total_tickets`, `available_tickets`) na sua própria base SQLite. Porta interna 8005. Pedidos, respostas e códigos de erro estão no [contrato HTTP](docs/inventory-api-contract.md).
+
+**Estado:** o serviço está implementado e testado isoladamente. Ainda não está no Compose, em `k8s/`, no Prometheus nem no CI, e o Order ainda não o chama.
+
+| Endpoint | Função |
+|---|---|
+| `POST /inventory/reserve` | Reserva bilhetes para um `order_id` |
+| `POST /inventory/release` | Devolve os bilhetes de um `order_id` (compensação da Saga) |
+| `GET /inventory/{event_id}` | Consulta o stock de um evento |
+| `POST /inventory/stock` | Define o stock de um evento e apaga as reservas ativas desse evento |
+| `GET /metrics` | `inventory_requests_total`, `inventory_request_duration_seconds` e `inventory_available_tickets` |
+
+A reserva é uma transação `BEGIN IMMEDIATE` com um `UPDATE` condicional (`WHERE available_tickets >= ?`), por isso não há overbooking com pedidos concorrentes. Um `CHECK` na base garante `0 <= available_tickets <= total_tickets`. Um `release` de um `order_id` desconhecido fica registado, para recusar um `reserve` atrasado.
+
+| Variável | Omissão | Descrição |
+|---|---|---|
+| `INVENTORY_DATABASE_PATH` | `data/inventory.db` (no contentor, `/var/lib/inventory/inventory.db`) | Ficheiro da base de dados |
+
+#### Executar Inventory localmente
+
+A partir de `inventory/`, em Git Bash:
+
+```bash
+python -m venv .venv
+.venv/Scripts/python.exe -m pip install -r requirements-dev.txt
+.venv/Scripts/python.exe -m uvicorn main:app --port 8005
+```
+
+#### Carregar o stock
+
+Com o Catalog (porta 8001) e o Inventory a correr, a partir de `inventory/`:
+
+```bash
+.venv/Scripts/python.exe -m seeds.seed_stock
+.venv/Scripts/python.exe -m seeds.seed_stock --test-event-id 1
+```
+
+O primeiro comando define o stock apenas dos eventos do Catalog que ainda não o têm. O segundo repõe ainda o evento 1 com 20 bilhetes (`--test-tickets` altera o número), para o teste k6 da Saga. Os endereços vêm de `CATALOG_URL` e `INVENTORY_URL`; por omissão usam `127.0.0.1`, porque no Windows `localhost` atrasa cada pedido cerca de 2 s.
+
+Correr o carregamento à mão, nunca duas vezes em simultâneo nem com vendas em curso: criar o stock é uma reposição completa, por isso uma segunda execução pode apagar reservas feitas entretanto. Antes de o automatizar no cluster, o Inventory precisa de uma operação que só crie o stock se ele não existir.
+
 ## Monitorização
 
 O Prometheus recolhe métricas a cada 5 segundos.
@@ -898,6 +944,14 @@ try {
 
 Se o ambiente já existir, reutilizá-lo e omitir a criação. As suites locais não precisam de RabbitMQ, Order ou Payment externos: Notification usa mocks e Payment usa dados temporários. Não juntar as suites num único processo devido aos nomes de packages partilhados. Os logs dos casos de falha simulados são esperados. As validações anteriores aprovaram 99 testes de Payment e 15 de Notification; isso não representa um teste de carga ou validação end-to-end.
 
+Inventory usa o seu próprio ambiente (`requirements-dev.txt`). A partir de `inventory/`:
+
+```bash
+.venv/Scripts/python.exe -m unittest discover -s tests -v
+```
+
+São 41 testes: stock, reserva, libertação, idempotência, concorrência (50 pedidos para 20 bilhetes), métricas e carregamento do stock. Correm em processo, sem servidor nem serviços externos.
+
 ### Testes dos modelos de Payment
 
 A partir de `payment/`, executar com a biblioteca padrão `unittest`, sem instalar dependências adicionais:
@@ -916,6 +970,7 @@ A suite completa usa o comando da secção anterior, com requirements-dev.txt. O
 |---|---|---|---|
 | Payment | Pagamentos (SQLite), incluindo WAL/SHM em /var/lib/payment | PVC ainda por integrar | Volume na stack ainda por integrar; volume nomeado validado isoladamente |
 | Order | Compras (SQLite) | PVC `order-data` (1 GiB) | Volume `order-data` |
+| Inventory | Stock e reservas (SQLite), em /var/lib/inventory | PVC ainda por integrar | Volume ainda por integrar |
 | RabbitMQ | Estado do broker e mensagens duráveis | PVC `data-rabbitmq-0` (1 GiB), retido se o StatefulSet for removido | Volume `rabbitmq-data` |
 | Prometheus | Séries temporais (7 dias no Kubernetes) | PVC `prometheus-data` (2 GiB) | Volume `prometheus-data` |
 | Grafana | Utilizadores e estado | PVC `grafana-data` (1 GiB) | Volume `grafana-data` |
@@ -984,7 +1039,7 @@ O enunciado permite a utilização de ferramentas de IA, desde que identificadas
 |---|---|
 | OpenAI Codex | Apoio ao desenvolvimento e à validação de Catalog, Notification e Payment (API, SQLite, idempotência, falhas, métricas, testes e contentor), aos manifestos anteriores e à preparação documental das integrações e do teste de carga; sem execução do novo ensaio k6 |
 | GitHub Copilot | Coautor dos commits automáticos de atualização das imagens em `k8s/` |
-| Claude Code | Análise da conformidade com o enunciado, importação do dashboard RabbitMQ-Overview, desenvolcimento dos testes k6 e documentação |
+| Claude Code | Análise da conformidade com o enunciado, importação do dashboard RabbitMQ-Overview, desenvolvimento dos testes k6 e documentação; desenvolvimento do serviço Inventory (contrato HTTP, código, testes, Dockerfile, script de carregamento de stock e documentação) |
 
 OpenAI Codex apoiou a criação da estrutura FastAPI, modelos, validações, endpoint, persistência SQLite, testes, documentação e verificações locais das etapas 3–12. Também apoiou os roteiros das etapas 13.1–16.1 e a atualização dos READMEs; não executou o ensaio de carga nesta preparação.
 

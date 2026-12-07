@@ -229,3 +229,5 @@ catalog/data/events.json
 py_test.py
 order/data/orders.db
 /payment/data/
+/graphify-out/*
+/inventory/data/
