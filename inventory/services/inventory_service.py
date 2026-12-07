@@ -1,4 +1,4 @@
-from model.inventory import Reservation, ReserveRequest, Stock, StockSet
+from model.inventory import Release, ReleaseRequest, Reservation, ReserveRequest, Stock, StockSet
 from repositories.inventory_repository import InventoryRepository
 
 
@@ -14,3 +14,6 @@ class InventoryService:
 
     def reserve(self, request: ReserveRequest) -> Reservation:
         return self.repository.reserve(request)
+
+    def release(self, request: ReleaseRequest) -> Release:
+        return self.repository.release(request.order_id)

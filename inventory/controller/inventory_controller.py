@@ -1,10 +1,13 @@
 import logging
 import sqlite3
+from contextlib import contextmanager
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Request
 
-from model.inventory import MAX_INTEGER, Reservation, ReserveRequest, Stock, StockSet
+from model.inventory import (
+    MAX_INTEGER, Release, ReleaseRequest, Reservation, ReserveRequest, Stock, StockSet,
+)
 from repositories.inventory_repository import ReservationRefused
 from services.inventory_service import InventoryService
 
@@ -25,21 +28,34 @@ def set_stock(request: StockSet, service: Service):
     return service.set_stock(request)
 
 
-@router.post("/reserve", response_model=Reservation)
-def reserve(request: ReserveRequest, service: Service):
+@contextmanager
+def storage_errors():
     try:
-        return service.reserve(request)
-    except ReservationRefused as refused:
-        status = 404 if refused.code == "EVENT_NOT_FOUND" else 409
-        raise HTTPException(status_code=status, detail={
-            "code": refused.code, "message": refused.message,
-        }) from None
+        yield
     except (OSError, sqlite3.OperationalError):
         # Resultado desconhecido para o chamador: pode repetir com o mesmo order_id.
         logger.exception("Inventory storage operation failed")
         raise HTTPException(status_code=503, detail={
             "code": "INVENTORY_UNAVAILABLE", "message": "Inventory storage unavailable",
         }) from None
+
+
+@router.post("/reserve", response_model=Reservation)
+def reserve(request: ReserveRequest, service: Service):
+    try:
+        with storage_errors():
+            return service.reserve(request)
+    except ReservationRefused as refused:
+        status = 404 if refused.code == "EVENT_NOT_FOUND" else 409
+        raise HTTPException(status_code=status, detail={
+            "code": refused.code, "message": refused.message,
+        }) from None
+
+
+@router.post("/release", response_model=Release)
+def release(request: ReleaseRequest, service: Service):
+    with storage_errors():
+        return service.release(request)
 
 
 @router.get("/{event_id}", response_model=Stock)

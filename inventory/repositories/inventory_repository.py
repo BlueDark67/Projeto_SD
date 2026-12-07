@@ -1,8 +1,9 @@
 import sqlite3
 from contextlib import contextmanager
 from pathlib import Path
+from uuid import UUID
 
-from model.inventory import Reservation, ReserveRequest, Stock
+from model.inventory import Release, Reservation, ReserveRequest, Stock
 
 
 class ReservationRefused(Exception):
@@ -92,10 +93,12 @@ class InventoryRepository:
             # BEGIN IMMEDIATE: uma so escrita de cada vez, mesmo entre processos.
             with self._transaction(connection):
                 row = connection.execute(
-                    "SELECT event_id, quantity FROM reservations WHERE order_id = ?",
+                    "SELECT event_id, quantity, status FROM reservations WHERE order_id = ?",
                     (order_id,),
                 ).fetchone()
                 if row is not None:
+                    if row["status"] == "RELEASED":
+                        raise ReservationRefused("ORDER_RELEASED", "order_id was already released")
                     if (row["event_id"], row["quantity"]) != (request.event_id, request.quantity):
                         raise ReservationRefused(
                             "ORDER_ID_CONFLICT", "order_id already used with different data",
@@ -119,3 +122,27 @@ class InventoryRepository:
                     VALUES (?, ?, ?, 'RESERVED')
                 """, (order_id, request.event_id, request.quantity))
         return reservation
+
+    def release(self, order_id: UUID) -> Release:
+        key = str(order_id)
+        with self._connection() as connection:
+            with self._transaction(connection):
+                row = connection.execute(
+                    "SELECT event_id, quantity, status FROM reservations WHERE order_id = ?",
+                    (key,),
+                ).fetchone()
+                if row is None:
+                    # Fica registado para recusar um reserve que chegue atrasado.
+                    connection.execute(
+                        "INSERT INTO reservations (order_id, status) VALUES (?, 'RELEASED')",
+                        (key,),
+                    )
+                elif row["status"] == "RESERVED":
+                    connection.execute("""
+                        UPDATE stock SET available_tickets = available_tickets + ?
+                        WHERE event_id = ?
+                    """, (row["quantity"], row["event_id"]))
+                    connection.execute(
+                        "UPDATE reservations SET status = 'RELEASED' WHERE order_id = ?", (key,),
+                    )
+        return Release(order_id=order_id, status="RELEASED")

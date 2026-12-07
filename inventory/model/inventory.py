@@ -26,3 +26,11 @@ class ReserveRequest(BaseModel):
 
 class Reservation(ReserveRequest):
     status: str
+
+
+class ReleaseRequest(BaseModel):
+    order_id: UUID
+
+
+class Release(ReleaseRequest):
+    status: str
