@@ -6,20 +6,20 @@ O sistema permite consultar eventos e iniciar compras de bilhetes, com notifica�
 
 ## Estado da Parte II — Fase 1
 
-Estado em 18/11/2026: Payment implementado e validado localmente e em contentor isolado; integração com o novo Order/CB, infraestrutura e ensaio de carga ainda pendentes de validação conjunta. O checkout local de Order continua com o contrato antigo 202/PENDING. No fluxo pretendido, Order confirma e publica OrderCreated apenas após pagamento bem-sucedido.
+O Payment está integrado no Order, no Compose, no Kubernetes, no Prometheus/Grafana e no pipeline CI/CD. O Order chama `POST /payments` com circuit breaker e retry com jitter; só publica `OrderCreated` (outbox transacional, `orders.exchange`) depois de o pagamento ser confirmado.
 
 | Entrega | Estado e referência |
 |---|---|
-| Payment | [Execução, testes, falhas e métricas](#payment); 99 testes locais e contentor isolado validados nas etapas anteriores. |
-| Contratos | [API HTTP](docs/payment-api-contract.md) e [persistência/idempotência](docs/payment-storage-design.md), para alinhamento com o grupo. |
-| Order–Payment | [Roteiro 13.1](docs/order-payment-integration.md) preparado; nova versão de Order e validação conjunta pendentes. |
-| Notification | [Roteiro 14.1](docs/payment-notification-validation.md) e 15 testes locais preparados; sequência integrada pendente. |
-| Infraestrutura e métricas | [Checklist 15.1](docs/payment-infrastructure-validation.md) preparada; Payment ainda ausente de Compose, manifests e pipeline neste checkout. |
-| Teste de carga | [Roteiro 16.1](docs/payment-load-test-validation.md) preparado; novo cenário k6 e execução com a Pessoa 3 pendentes. |
+| Payment | Implementado ([API, testes, falhas e métricas](#payment)); 99 testes. |
+| Contratos | [API HTTP](docs/payment-api-contract.md) e [persistência/idempotência](docs/payment-storage-design.md); o `order_id` é a chave de idempotência. |
+| Order–Payment | Implementado: [circuit breaker, retry e respostas](#order); [roteiro de integração](docs/order-payment-integration.md). |
+| Notification | Consome `OrderCreated` publicado após o pagamento; [roteiro](docs/payment-notification-validation.md). |
+| Infraestrutura e métricas | Payment no Compose, em `k8s/payment/` (Service ClusterIP e NetworkPolicy), no Prometheus, no Grafana e no CI/GHCR; [checklist](docs/payment-infrastructure-validation.md). |
+| Teste de carga | [k6/payment-resilience-test.js](./k6/payment-resilience-test.js), descrito em [como o correr e os resultados](#teste-de-carga-k6-da-parte-ii-circuit-breaker); [roteiro](docs/payment-load-test-validation.md). |
 
-Os comandos de stack, CI/CD e k6 abaixo descrevem a base existente da Parte I; não incluem automaticamente Payment. A Pessoa 1 é responsável por Order/CB/retry, a Pessoa 2 por Catalog/Notification/Payment e a Pessoa 3 por infraestrutura/monitorização/k6. Preparar roteiros não conclui as etapas 13–16.
+Responsabilidades: a Pessoa 1 ficou com Order/CB/retry, a Pessoa 2 com Catalog/Notification/Payment e a Pessoa 3 com infraestrutura/monitorização/k6.
 
-Payment disponibiliza POST /payments, POST /payments/configure-faults e GET /metrics na porta interna proposta 8004. A configuração substitui os dois campos obrigatórios: error_rate entre 0 e 1 e delay_seconds não negativo; ambos a zero repõem o funcionamento normal. As métricas são payment_requests_total{http_status} e payment_processing_duration_seconds. Consultar os roteiros antes de usar os endpoints no ambiente integrado.
+Payment disponibiliza `POST /payments`, `POST /payments/configure-faults` e `GET /metrics` na porta interna 8004 (`http://payment:8004`), sem exposição externa no Kubernetes. A configuração substitui `error_rate` (0 a 1) e `delay_seconds` (≥ 0); ambos a zero repõem o funcionamento normal, sem reiniciar o serviço. As métricas são `payment_requests_total{http_status}` e `payment_processing_duration_seconds`.
 
 ### Integrações pendentes de Payment
 
@@ -50,6 +50,7 @@ O cenário está implementado em [k6/load-test.js](./k6/load-test.js) (`SUITE=re
 - [CI/CD](#cicd)
 - [Serviços](#serviços)
   - [Payment: API, modelos e falhas](#payment)
+  - [Inventory: stock e reservas](#inventory)
 - [Monitorização](#monitorização)
   - [Métricas de Payment](#métricas-de-payment)
 - [Testes](#testes)
@@ -71,8 +72,9 @@ Todo o tráfego externo entra pelo **API Gateway**, que comunica de forma síncr
 |---|---|---|
 | API Gateway | Ponto de entrada, encaminhamento e rate limiting de `POST /orders` | FastAPI, httpx, Redis |
 | Catalog | Metadados dos eventos (nome, local, data, preço base) | FastAPI, Pydantic, Faker |
-| Order | Criação e consulta de compras; publicação de `OrderCreated` | FastAPI, SQLite, aio-pika |
-| Payment | Simulação/persistência de pagamentos, falhas dinâmicas e métricas; integração pendente | FastAPI, SQLite, prometheus-client |
+| Order | Criação e consulta de compras; pagamento síncrono com circuit breaker e retry; publicação de `OrderCreated` após pagamento | FastAPI, SQLite, aio-pika |
+| Payment | Simulação/persistência de pagamentos (idempotente por `order_id`), falhas dinâmicas e métricas | FastAPI, SQLite, prometheus-client |
+| Inventory | Stock de bilhetes, reserva e libertação idempotentes por `order_id` ([ainda não integrado na stack](#inventory)) | FastAPI, SQLite, prometheus-client |
 | Notification | Consumo de `OrderCreated` e simulação do envio de email (100 ms) | FastAPI, aio-pika |
 | RabbitMQ | Fila durável `order_created` entre Order e Notification | RabbitMQ 3.13 |
 | Redis | Contadores partilhados do rate limiter | Redis 7.4 |
@@ -88,7 +90,8 @@ Os serviços usam Python 3.13 nas imagens Docker.
 ├── catalog/                # Serviço Catalog
 ├── order/                  # Serviço Order
 ├── notification/           # Serviço Notification
-├── payment/                # Payment; integração na stack pendente
+├── payment/                # Serviço Payment
+├── inventory/              # Serviço Inventory
 ├── rabbitmq/               # Plugins do RabbitMQ (Compose)
 ├── grafana/provisioning/   # Datasource e dashboards do Grafana (Compose)
 ├── k6/                     # Testes de carga
@@ -147,7 +150,7 @@ Os comandos deste documento são executados na raiz do repositório. Os blocos `
    docker compose logs notification | grep "Notification sent"
    ```
 
-   O Order responde `202 Accepted` com a compra no estado `PENDING`, e o Notification regista `Notification sent: order_id=<id> status=SENT`.
+   Com o pagamento aprovado, o Order responde `201 Created` com a compra `CONFIRMED`, e o Notification regista `Notification sent: order_id=<id> status=SENT`.
 
 ### Endereços
 
@@ -414,7 +417,7 @@ O workflow [ci.yml](./.github/workflows/ci.yml) corre em cada `push`, `pull_requ
 | `publish-service-images` | Constrói só as imagens alteradas e publica-as em `ghcr.io/<owner>/ticketmei-<serviço>:sha-<Git SHA>` |
 | `update-kubernetes-image-tags` | Atualiza a imagem nos Deployments correspondentes em `k8s/` e faz commit na branch |
 
-Em pull requests, as imagens são construídas mas não publicadas. Uma execução manual (`workflow_dispatch`) constrói e publica as quatro imagens.
+Em pull requests, as imagens são construídas mas não publicadas. Uma execução manual (`workflow_dispatch`) constrói e publica as cinco imagens.
 
 Para demonstrar uma atualização automática:
 
@@ -481,7 +484,7 @@ O código segue uma organização em camadas: `controller/`, `services/`, `repos
 
 | Método | Endpoint | Descrição |
 |---|---|---|
-| POST | `/orders` | Cria uma compra no estado `PENDING` e publica `OrderCreated`. Devolve `202 Accepted` |
+| POST | `/orders` | Cria a compra, pede o pagamento ao Payment e, se aprovado, passa a `CONFIRMED`, publica `OrderCreated` e devolve `201 Created` |
 | GET | `/orders/{order_id}` | Detalhe de uma compra (UUID). Devolve `404` se não existir |
 | GET | `/metrics` | Métricas Prometheus |
 
@@ -499,8 +502,10 @@ Corpo de `POST /orders`:
 A compra guardada tem `order_id`, `customer_id`, `event_id`, `quantity`, `email`, `created_at`, `total_amount` e `status` (`PENDING`, `CONFIRMED`, `CANCELLED` ou `FAILED`).
 
 - Pedidos inválidos ou acima de `MAX_TICKETS_PER_ORDER` bilhetes devolvem `422`.
-- A compra é gravada como `PENDING` antes de ser publicada no RabbitMQ.
-- Se a publicação falhar, a compra passa a `FAILED` e o serviço devolve `503`.
+- A compra é gravada como `PENDING` antes do pagamento. `CONFIRMED` e o evento `OrderCreated` são gravados na mesma transação (outbox) e publicados em `orders.exchange`.
+- Circuito OPEN: a compra passa a `FAILED` e o serviço devolve `503` com `{"error": "Payment system unavailable, try again later"}`, sem chamar o Payment.
+- Pagamento recusado: compra `FAILED` e `502`. Resultado desconhecido (timeout/erro de rede): compra mantida `PENDING` para reconciliação e `503` (`Payment result unknown`). Conflito de idempotência: `409`.
+- Se o evento não puder ser publicado, o evento fica pendente no outbox, é reenviado pelo worker de recuperação e o pedido devolve `503`.
 - O `total_amount` é calculado com o preço fixo `TICKET_PRICE_EUR`.
 
 | Variável | Omissão | Descrição |
@@ -510,12 +515,24 @@ A compra guardada tem `order_id`, `customer_id`, `event_id`, `quantity`, `email`
 | `MAX_TICKETS_PER_ORDER` | `10` | Máximo de bilhetes por compra |
 | `TICKET_PRICE_EUR` | `10.00` | Preço por bilhete |
 | `ORDER_DATABASE_PATH` | `data/orders.db` | Ficheiro SQLite (`/var/lib/order/orders.db` em Compose e Kubernetes) |
+| `PAYMENT_URL` | `http://payment:8004` | Endereço do Payment |
+| `PAYMENT_TIMEOUT` | `5.0` | Timeout (s) de cada chamada ao Payment |
+| `PAYMENT_MAX_ATTEMPTS` | `3` | Tentativas por pagamento (retry com jitter exponencial) |
+| `PAYMENT_RETRY_BASE_DELAY` / `PAYMENT_RETRY_MAX_DELAY` | `0.2` / `2.0` | Base e limite (s) do intervalo aleatório entre tentativas |
+| `CB_FAILURE_THRESHOLD` | `3` | Falhas ou respostas lentas consecutivas que abrem o circuito |
+| `CB_LATENCY_THRESHOLD` | `5` (`2` em Compose e Kubernetes) | Latência (s) a partir da qual uma resposta conta como falha; tem de ser inferior a `PAYMENT_TIMEOUT` |
+| `CB_RECOVERY_TIMEOUT` | `15` | Tempo (s) em OPEN antes de passar a HALF-OPEN |
+
+O circuito tem os estados CLOSED, OPEN e HALF-OPEN. Em HALF-OPEN só passa um pedido de teste: se for bem-sucedido e rápido fecha o circuito, caso contrário volta a OPEN. Com o circuito OPEN os retries são suspensos imediatamente.
 
 | Métrica | Tipo | Labels |
 |---|---|---|
 | `orders_initiated_total` | Counter | `status` |
 | `order_requests_total` | Counter | `method`, `endpoint`, `http_status` |
 | `order_request_duration_seconds` | Histogram | `endpoint` |
+| `circuit_breaker_state` | Gauge | 0 = CLOSED, 1 = OPEN, 2 = HALF-OPEN |
+| `circuit_breaker_fallbacks_total` | Counter | pedidos rejeitados pelo circuito |
+| `payment_client_requests_total` | Counter | `status`; só chamadas realmente enviadas ao Payment |
 
 ### Payment
 
@@ -669,6 +686,49 @@ Contrato da mensagem publicada pelo Order:
 |---|---|---|
 | `notifications_processed_total` | Counter | `status` (`SENT`, `FAILED`) |
 | `notification_processing_duration_seconds` | Histogram | — |
+
+### Inventory
+
+Guarda o stock de bilhetes por evento (`event_id`, `total_tickets`, `available_tickets`) na sua própria base SQLite. Porta interna 8005. Pedidos, respostas e códigos de erro estão no [contrato HTTP](docs/inventory-api-contract.md).
+
+**Estado:** o serviço está implementado e testado isoladamente. Ainda não está no Compose, em `k8s/`, no Prometheus nem no CI, e o Order ainda não o chama.
+
+| Endpoint | Função |
+|---|---|
+| `POST /inventory/reserve` | Reserva bilhetes para um `order_id` |
+| `POST /inventory/release` | Devolve os bilhetes de um `order_id` (compensação da Saga) |
+| `GET /inventory/{event_id}` | Consulta o stock de um evento |
+| `POST /inventory/stock` | Define o stock de um evento e apaga as reservas ativas desse evento |
+| `GET /metrics` | `inventory_requests_total`, `inventory_request_duration_seconds` e `inventory_available_tickets` |
+
+A reserva é uma transação `BEGIN IMMEDIATE` com um `UPDATE` condicional (`WHERE available_tickets >= ?`), por isso não há overbooking com pedidos concorrentes. Um `CHECK` na base garante `0 <= available_tickets <= total_tickets`. Um `release` de um `order_id` desconhecido fica registado, para recusar um `reserve` atrasado.
+
+| Variável | Omissão | Descrição |
+|---|---|---|
+| `INVENTORY_DATABASE_PATH` | `data/inventory.db` (no contentor, `/var/lib/inventory/inventory.db`) | Ficheiro da base de dados |
+
+#### Executar Inventory localmente
+
+A partir de `inventory/`, em Git Bash:
+
+```bash
+python -m venv .venv
+.venv/Scripts/python.exe -m pip install -r requirements-dev.txt
+.venv/Scripts/python.exe -m uvicorn main:app --port 8005
+```
+
+#### Carregar o stock
+
+Com o Catalog (porta 8001) e o Inventory a correr, a partir de `inventory/`:
+
+```bash
+.venv/Scripts/python.exe -m seeds.seed_stock
+.venv/Scripts/python.exe -m seeds.seed_stock --test-event-id 1
+```
+
+O primeiro comando define o stock apenas dos eventos do Catalog que ainda não o têm. O segundo repõe ainda o evento 1 com 20 bilhetes (`--test-tickets` altera o número), para o teste k6 da Saga. Os endereços vêm de `CATALOG_URL` e `INVENTORY_URL`; por omissão usam `127.0.0.1`, porque no Windows `localhost` atrasa cada pedido cerca de 2 s.
+
+Correr o carregamento à mão, nunca duas vezes em simultâneo nem com vendas em curso: criar o stock é uma reposição completa, por isso uma segunda execução pode apagar reservas feitas entretanto. Antes de o automatizar no cluster, o Inventory precisa de uma operação que só crie o stock se ele não existir.
 
 ## Monitorização
 
@@ -844,9 +904,9 @@ Os cenários correm em sequência (cerca de 6 min 30 s no total, abaixo do limit
 | Cenário | Endpoint | Início | Carga | Thresholds |
 |---|---|---|---|---|
 | `events` | `GET /events` | 0 s | Rampa até 50 VUs, 4 min (2 min a subir, 1 min 30 s estável, 30 s a descer) | p95 < 10 s; mais de 99% de checks |
-| `orders` | `POST /orders` | 4 min 30 s | 1 VU, uma compra a cada 15 s, durante 1 min (4 compras) | p95 < 2 s; `202`, `PENDING`, `order_id` e valores devolvidos |
+| `orders` | `POST /orders` | 4 min 30 s | 1 VU, uma compra a cada 15 s, durante 1 min (4 compras) | p95 < 2 s; `201`, `CONFIRMED`, `order_id` e valores devolvidos |
 | `rate_limit` | `POST /orders` | 5 min 40 s | 6 pedidos em paralelo | Pelo menos um `429`; todas as respostas `422` ou `429` |
-| `queue_burst` | `POST /orders` **direto no Order** | 5 min 55 s | 20 compras/s durante 30 s (600 compras) | Mais de 95% de respostas `202` |
+| `queue_burst` | `POST /orders` **direto no Order** | 5 min 55 s | 20 compras/s durante 30 s (600 compras) | Mais de 95% de respostas `201` `CONFIRMED` |
 
 O cenário `rate_limit` usa pedidos inválidos (`quantity: 0`). Os pedidos dentro do limite são rejeitados pelo Order com `422`, e o excedente pelo Gateway com `429`. Assim, o teste não cria compras.
 
@@ -890,8 +950,8 @@ Estes pedidos usam a tag `type: error` e o k6 trata o código esperado como suce
 ```bash
 # Order (pytest)
 cd order
-python -m pip install -r requirements.txt pytest httpx
-python -m pytest tests -v
+python -m pip install -r requirements-dev.txt
+PYTHONPATH=. python -m pytest tests -v
 cd ..
 ```
 
@@ -921,6 +981,14 @@ try {
 
 Se o ambiente já existir, reutilizá-lo e omitir a criação. As suites locais não precisam de RabbitMQ, Order ou Payment externos: Notification usa mocks e Payment usa dados temporários. Não juntar as suites num único processo devido aos nomes de packages partilhados. Os logs dos casos de falha simulados são esperados. As validações anteriores aprovaram 99 testes de Payment e 15 de Notification; isso não representa um teste de carga ou validação end-to-end.
 
+Inventory usa o seu próprio ambiente (`requirements-dev.txt`). A partir de `inventory/`:
+
+```bash
+.venv/Scripts/python.exe -m unittest discover -s tests -v
+```
+
+São 41 testes: stock, reserva, libertação, idempotência, concorrência (50 pedidos para 20 bilhetes), métricas e carregamento do stock. Correm em processo, sem servidor nem serviços externos.
+
 ### Testes dos modelos de Payment
 
 A partir de `payment/`, executar com a biblioteca padrão `unittest`, sem instalar dependências adicionais:
@@ -939,6 +1007,7 @@ A suite completa usa o comando da secção anterior, com requirements-dev.txt. O
 |---|---|---|---|
 | Payment | Pagamentos (SQLite), incluindo WAL/SHM em /var/lib/payment | PVC ainda por integrar | Volume na stack ainda por integrar; volume nomeado validado isoladamente |
 | Order | Compras (SQLite) | PVC `order-data` (1 GiB) | Volume `order-data` |
+| Inventory | Stock e reservas (SQLite), em /var/lib/inventory | PVC ainda por integrar | Volume ainda por integrar |
 | RabbitMQ | Estado do broker e mensagens duráveis | PVC `data-rabbitmq-0` (1 GiB), retido se o StatefulSet for removido | Volume `rabbitmq-data` |
 | Prometheus | Séries temporais (7 dias no Kubernetes) | PVC `prometheus-data` (2 GiB) | Volume `prometheus-data` |
 | Grafana | Utilizadores e estado | PVC `grafana-data` (1 GiB) | Volume `grafana-data` |
@@ -953,7 +1022,7 @@ O Gateway não guarda estado. O Redis guarda apenas contadores temporários, sem
 
 O diretório e o esquema são criados no lifespan, sem efeitos de escrita ao importar a aplicação. O arranque falha se a base não puder ser inicializada; não existe fallback para memória.
 
-SQLite usa WAL, synchronous=FULL, foreign_keys=ON e timeout de cinco segundos. Operações de base de dados executam em threads com ligações locais e transações curtas. `payment_orders` fixa o montante por compra; `payment_attempts` guarda tentativas concluídas, com índice que permite apenas um SUCCESS por compra. Não há limpeza automática. O diretório local `payment/data/` está ignorado pelo Git.
+SQLite usa WAL, synchronous=NORMAL (um crash do sistema operativo pode perder as últimas transações; a idempotência por order_id protege o retry), foreign_keys=ON e timeout de cinco segundos. Operações de base de dados executam em threads com ligações locais e transações curtas. `payment_orders` fixa o montante por compra; `payment_attempts` guarda tentativas concluídas, com índice que permite apenas um SUCCESS por compra. Não há limpeza automática. O diretório local `payment/data/` está ignorado pelo Git.
 
 Sucessos são recuperáveis após reinício usando o mesmo ficheiro. Preservar todo o diretório da base, incluindo ficheiros WAL auxiliares; não copiar apenas o .db de uma base ativa. Volumes e infraestrutura serão integrados com a Pessoa 3.
 
@@ -1007,7 +1076,7 @@ O enunciado permite a utilização de ferramentas de IA, desde que identificadas
 |---|---|
 | OpenAI Codex | Apoio ao desenvolvimento e à validação de Catalog, Notification e Payment (API, SQLite, idempotência, falhas, métricas, testes e contentor), aos manifestos anteriores e à preparação documental das integrações e do teste de carga; sem execução do novo ensaio k6 |
 | GitHub Copilot | Coautor dos commits automáticos de atualização das imagens em `k8s/` |
-| Claude Code | Análise da conformidade com o enunciado, importação do dashboard RabbitMQ-Overview, desenvolcimento dos testes k6 e documentação |
+| Claude Code | Análise da conformidade com o enunciado, importação do dashboard RabbitMQ-Overview, desenvolvimento dos testes k6 e documentação; desenvolvimento do serviço Inventory (contrato HTTP, código, testes, Dockerfile, script de carregamento de stock e documentação) |
 
 OpenAI Codex apoiou a criação da estrutura FastAPI, modelos, validações, endpoint, persistência SQLite, testes, documentação e verificações locais das etapas 3–12. Também apoiou os roteiros das etapas 13.1–16.1 e a atualização dos READMEs; não executou o ensaio de carga nesta preparação.
 

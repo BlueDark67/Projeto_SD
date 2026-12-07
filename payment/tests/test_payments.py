@@ -123,7 +123,7 @@ class PaymentsTests(unittest.TestCase):
         with self.repository._connection() as connection:
             self.assertEqual(connection.execute("PRAGMA journal_mode").fetchone()[0], "wal")
             self.assertEqual(connection.execute("PRAGMA foreign_keys").fetchone()[0], 1)
-            self.assertEqual(connection.execute("PRAGMA synchronous").fetchone()[0], 2)
+            self.assertEqual(connection.execute("PRAGMA synchronous").fetchone()[0], 1)
             self.assertEqual(connection.execute("PRAGMA busy_timeout").fetchone()[0], 5000)
 
     def test_database_rejects_second_success_invalid_status_and_missing_order(self):

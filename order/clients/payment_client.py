@@ -19,6 +19,37 @@ PAYMENT_TIMEOUT = float(
 )
 
 
+# Cliente partilhado: criar um AsyncClient por chamada (contexto SSL incluido)
+# consumia a maior parte do CPU do Order a 50 pedidos/s.
+_client: httpx.AsyncClient | None = None
+
+
+def _get_client() -> httpx.AsyncClient:
+
+    global _client
+
+    if _client is None or _client.is_closed:
+        _client = httpx.AsyncClient(
+            timeout=PAYMENT_TIMEOUT,
+            limits=httpx.Limits(
+                max_connections=200,
+                max_keepalive_connections=100,
+            ),
+        )
+
+    return _client
+
+
+async def close_payment_client() -> None:
+
+    global _client
+
+    client, _client = _client, None
+
+    if client is not None:
+        await client.aclose()
+
+
 async def create_payment(
     order_id: UUID,
     amount: Decimal,
@@ -29,25 +60,21 @@ async def create_payment(
         "amount": f"{amount:.2f}"
     }
 
-    async with httpx.AsyncClient(
-        timeout=PAYMENT_TIMEOUT
-    ) as client:
+    try:
+        response = await _get_client().post(
+            f"{PAYMENT_URL}/payments",
+            json=payload
+        )
 
-        try:
-            response = await client.post(
-                f"{PAYMENT_URL}/payments",
-                json=payload
-            )
-
-        except httpx.RequestError:
-            payment_client_requests_total.labels(
-                status="network_error"
-            ).inc()
-
-            raise
-
+    except httpx.RequestError:
         payment_client_requests_total.labels(
-            status=str(response.status_code)
+            status="network_error"
         ).inc()
 
-        return response
+        raise
+
+    payment_client_requests_total.labels(
+        status=str(response.status_code)
+    ).inc()
+
+    return response
