@@ -77,3 +77,18 @@ class Payment(BaseModel):
     @field_serializer("processed_at", when_used="json")
     def serialize_timestamp(self, value: datetime) -> str:
         return value.isoformat().replace("+00:00", "Z")
+
+
+class PaymentLookupStatus(str, Enum):
+    SUCCESS = "SUCCESS"
+    FAILED = "FAILED"
+    PROCESSING = "PROCESSING"
+    NOT_FOUND = "NOT_FOUND"
+
+
+class PaymentLookup(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    order_id: UUID
+    status: PaymentLookupStatus
+    payment: Payment | None = None

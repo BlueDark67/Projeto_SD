@@ -8,6 +8,7 @@ from uuid import uuid4
 import httpx
 
 from clients.payment_service import (
+    PaymentFailedError,
     TemporaryPaymentError,
     process_payment,
 )
@@ -151,6 +152,49 @@ class PaymentServiceTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(
             mock_payment.await_count,
             1,
+        )
+
+    async def test_recorded_failure_raises_payment_failed_error(self):
+        with patch(
+            "clients.payment_service.create_payment",
+            new_callable=AsyncMock,
+            return_value=self.payment_response(500, "FAILED"),
+        ), patch(
+            "clients.payment_service.PAYMENT_MAX_ATTEMPTS",
+            1,
+        ):
+            with self.assertRaises(PaymentFailedError):
+                await process_payment(
+                    self.order_id,
+                    self.amount,
+                )
+
+    async def test_storage_error_is_not_a_recorded_failure(self):
+        storage_error = httpx.Response(
+            status_code=500,
+            json={"detail": "Payment storage unavailable"},
+            request=httpx.Request(
+                "POST",
+                "http://payment:8004/payments",
+            ),
+        )
+
+        with patch(
+            "clients.payment_service.create_payment",
+            new_callable=AsyncMock,
+            return_value=storage_error,
+        ):
+            with self.assertRaises(
+                TemporaryPaymentError
+            ) as caught:
+                await process_payment(
+                    self.order_id,
+                    self.amount,
+                )
+
+        self.assertNotIsInstance(
+            caught.exception,
+            PaymentFailedError,
         )
 
     async def test_circuit_open_blocks_calls(self):

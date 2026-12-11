@@ -4,6 +4,8 @@ from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from pathlib import Path
 from unittest.mock import AsyncMock, patch
+
+import httpx
 from uuid import uuid4
 
 import storage
@@ -62,12 +64,42 @@ class ReservationRecoveryTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_reservation_unknown_retries_same_order(self):
         self.change_state(SagaState.RESERVATION_UNKNOWN)
+        self.set_age(120)  # desatualizada, mas abaixo do limite de abandono
         with patch("services.saga_recovery.reserve_for_saga", new_callable=AsyncMock) as reserve, \
              patch("services.saga_recovery.process_payment_for_saga", new_callable=AsyncMock) as pay:
             result = await recover_interrupted_reservations()
         self.assertEqual(result["recovered"], 1)
         self.assertEqual(reserve.await_args.args[0].order_id, self.order.order_id)
         pay.assert_awaited_once()
+
+    def set_age(self, seconds):
+        from contextlib import closing
+        stamp = (datetime.now(timezone.utc) - timedelta(seconds=seconds)).isoformat()
+        with closing(storage._connect()) as conn, conn:
+            conn.execute(
+                "UPDATE saga_transactions SET updated_at=? WHERE order_id=?",
+                (stamp, str(self.order.order_id)),
+            )
+
+    async def test_reservation_unknown_gives_up_after_limit(self):
+        self.change_state(SagaState.RESERVATION_UNKNOWN)
+        self.set_age(3600)
+        released = httpx.Response(
+            200,
+            json={"order_id": str(self.order.order_id), "status": "RELEASED"},
+            request=httpx.Request("POST", "http://inventory:8005/inventory/release"),
+        )
+        with patch("services.saga_recovery.reserve_for_saga", new_callable=AsyncMock) as reserve, \
+             patch("services.saga_recovery.process_payment_for_saga", new_callable=AsyncMock) as pay, \
+             patch("services.saga_orchestrator.release_inventory", new_callable=AsyncMock,
+                   return_value=released) as release:
+            result = await recover_interrupted_reservations()
+        self.assertEqual(result["recovered"], 1)
+        reserve.assert_not_awaited()
+        pay.assert_not_awaited()
+        release.assert_awaited_once_with(self.order.order_id)
+        self.assertEqual(get_saga(self.order.order_id)["state"], SagaState.ABORTED.value)
+        self.assertEqual(storage.get_order(self.order.order_id).status, OrderStatus.FAILED)
 
     async def test_reserved_skips_re_reservation(self):
         self.change_state(SagaState.RESERVED)

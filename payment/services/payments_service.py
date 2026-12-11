@@ -2,9 +2,15 @@ import asyncio
 import random
 from collections.abc import Awaitable, Callable
 from datetime import datetime, timezone
-from uuid import uuid4
+from uuid import UUID, uuid4
 
-from model.payment import Payment, PaymentCreate, PaymentStatus
+from model.payment import (
+    Payment,
+    PaymentCreate,
+    PaymentLookup,
+    PaymentLookupStatus,
+    PaymentStatus,
+)
 from repositories.payments_repository import PaymentsRepository
 from services.fault_configuration_store import FaultConfigurationStore
 from services.order_locks import OrderLocks
@@ -47,3 +53,22 @@ class PaymentsService:
             )
             await complete_thread_operation(self.repository.save_attempt, payment)
             return payment, True
+
+    async def lookup(self, order_id: UUID) -> PaymentLookup:
+        """Read-only status of an order's payment; never processes or locks."""
+        # Read the lock first: a POST that ends between the reads is then seen
+        # as finished (SUCCESS/FAILED) or, at worst, as PROCESSING.
+        processing = self.order_locks.is_held(order_id)
+        success = await complete_thread_operation(self.repository.get_success, order_id)
+        if success is not None:
+            return PaymentLookup(
+                order_id=order_id, status=PaymentLookupStatus.SUCCESS, payment=success,
+            )
+        if processing:
+            return PaymentLookup(order_id=order_id, status=PaymentLookupStatus.PROCESSING)
+        latest = await complete_thread_operation(self.repository.get_latest_attempt, order_id)
+        if latest is not None:
+            return PaymentLookup(
+                order_id=order_id, status=PaymentLookupStatus(latest.status.value), payment=latest,
+            )
+        return PaymentLookup(order_id=order_id, status=PaymentLookupStatus.NOT_FOUND)

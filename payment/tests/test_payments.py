@@ -175,7 +175,9 @@ class PaymentsTests(unittest.TestCase):
         self.assertEqual(self.client.get("/").json(), {"message": "TicketMEI Payment Service is running"})
         self.assertEqual(self.client.get("/docs").status_code, 200)
         spec = self.client.get("/openapi.json").json()
-        self.assertEqual(set(spec["paths"]), {"/", "/payments", "/payments/configure-faults", "/metrics"})
+        self.assertEqual(set(spec["paths"]), {
+            "/", "/payments", "/payments/configure-faults", "/payments/orders/{order_id}", "/metrics",
+        })
         operation = spec["paths"]["/payments"]["post"]
         self.assertEqual(operation["tags"], ["Payments"])
         self.assertTrue({"200", "201", "409", "422", "500"} <= operation["responses"].keys())

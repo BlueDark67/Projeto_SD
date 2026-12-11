@@ -11,12 +11,17 @@ from uuid import uuid4
 import httpx
 import storage
 
+from clients.payment_service import (
+    PaymentFailedError,
+    TemporaryPaymentError,
+)
 from models.order import OrderResponse, OrderStatus
 from resilience.circuit_breaker import CircuitOpenError
 from services.saga_orchestrator import (
     InventoryCompensationPending,
     PaymentRejected,
     PaymentResultUnknown,
+    PaymentUnavailable,
     process_payment_for_saga,
 )
 from services.saga_storage import (
@@ -170,17 +175,118 @@ class SagaPaymentTests(unittest.IsolatedAsyncioTestCase):
             [],
         )
 
-    async def test_circuit_breaker_open(self):
+    def released_response(self):
+        return self.inventory_response(
+            200,
+            {
+                "order_id": str(self.order.order_id),
+                "status": "RELEASED",
+            },
+        )
+
+    async def test_circuit_open_releases_and_fails_order(self):
         with patch(
             "services.saga_orchestrator.process_payment",
             new_callable=AsyncMock,
             side_effect=CircuitOpenError(
                 "Payment unavailable"
             ),
+        ), patch(
+            "services.saga_orchestrator.release_inventory",
+            new_callable=AsyncMock,
+            return_value=self.released_response(),
+        ) as release:
+            with self.assertRaises(PaymentUnavailable):
+                await process_payment_for_saga(self.order)
+
+        release.assert_awaited_once_with(
+            self.order.order_id
+        )
+        self.assertEqual(
+            self.saga_state(),
+            SagaState.ABORTED.value,
+        )
+        self.assertEqual(
+            self.order_status(),
+            OrderStatus.FAILED,
+        )
+        self.assertEqual(
+            storage.get_pending_outbox_events(),
+            [],
+        )
+
+    async def test_circuit_open_with_release_failure_stays_pending(self):
+        unavailable = self.inventory_response(
+            503,
+            {"detail": "Inventory unavailable"},
+        )
+
+        with patch(
+            "services.saga_orchestrator.process_payment",
+            new_callable=AsyncMock,
+            side_effect=CircuitOpenError(
+                "Payment unavailable"
+            ),
+        ), patch(
+            "services.saga_orchestrator.release_inventory",
+            new_callable=AsyncMock,
+            return_value=unavailable,
         ):
+            with self.assertRaises(PaymentUnavailable):
+                await process_payment_for_saga(self.order)
+
+        # O worker de recuperacao repete o release.
+        self.assertEqual(
+            self.saga_state(),
+            SagaState.COMPENSATION_PENDING.value,
+        )
+        self.assertEqual(
+            self.order_status(),
+            OrderStatus.PENDING,
+        )
+
+    async def test_recorded_payment_failure_compensates(self):
+        with patch(
+            "services.saga_orchestrator.process_payment",
+            new_callable=AsyncMock,
+            side_effect=PaymentFailedError("FAILED"),
+        ), patch(
+            "services.saga_orchestrator.release_inventory",
+            new_callable=AsyncMock,
+            return_value=self.released_response(),
+        ) as release:
+            with self.assertRaises(PaymentRejected):
+                await process_payment_for_saga(self.order)
+
+        release.assert_awaited_once_with(
+            self.order.order_id
+        )
+        self.assertEqual(
+            self.saga_state(),
+            SagaState.ABORTED.value,
+        )
+        self.assertEqual(
+            self.order_status(),
+            OrderStatus.FAILED,
+        )
+
+    async def test_unrecorded_payment_error_stays_unknown(self):
+        # Ultima tentativa sem resposta fiavel (ou erro de
+        # armazenamento do Payment): pode ter havido cobranca.
+        with patch(
+            "services.saga_orchestrator.process_payment",
+            new_callable=AsyncMock,
+            side_effect=TemporaryPaymentError(
+                "Payment storage unavailable"
+            ),
+        ), patch(
+            "services.saga_orchestrator.release_inventory",
+            new_callable=AsyncMock,
+        ) as release:
             with self.assertRaises(PaymentResultUnknown):
                 await process_payment_for_saga(self.order)
 
+        release.assert_not_awaited()
         self.assertEqual(
             self.saga_state(),
             SagaState.PAYMENT_UNKNOWN.value,

@@ -7,6 +7,7 @@ from clients.inventory_client import (
     reserve_inventory,
 )
 from clients.payment_service import (
+    PaymentFailedError,
     TemporaryPaymentError,
     process_payment,
 )
@@ -48,6 +49,10 @@ class PaymentResultUnknown(Exception):
 
 class PaymentRejected(Exception):
     """Pagamento definitivamente recusado."""
+
+
+class PaymentUnavailable(Exception):
+    """Circuito aberto: o Payment nao foi chamado."""
 
 
 def _inventory_error_code(
@@ -389,6 +394,36 @@ def _mark_payment_unknown(
         )
 
 
+async def _compensate_after_payment(
+    order: OrderResponse,
+    reason: str,
+) -> None:
+    """
+    Pagamento definitivamente nao cobrado:
+    PAYMENT_PENDING -> COMPENSATION_PENDING e liberta a reserva.
+
+    Propaga InventoryCompensationPending se o release
+    nao for confirmado; o worker de recuperacao repete-o.
+    """
+
+    transition_saga(
+        order.order_id,
+        SagaState.PAYMENT_PENDING,
+        SagaState.COMPENSATION_PENDING,
+        reason,
+    )
+
+    try:
+        await compensate_saga(order)
+
+    except InventoryCompensationPending:
+        logger.warning(
+            "Compensation pending for order %s",
+            order.order_id,
+        )
+        raise
+
+
 async def process_payment_for_saga(
     order: OrderResponse,
 ) -> None:
@@ -433,8 +468,35 @@ async def process_payment_for_saga(
             order.total_amount,
         )
 
+    except CircuitOpenError as error:
+        # O retry so propaga CircuitOpenError quando nenhuma chamada
+        # foi feita nesta invocacao: nao houve cobranca.
+        try:
+            await _compensate_after_payment(
+                order,
+                "Circuit open: Payment not called",
+            )
+
+        except InventoryCompensationPending:
+            pass
+
+        raise PaymentUnavailable(
+            "Payment system unavailable"
+        ) from error
+
+    except PaymentFailedError:
+        # O Payment gravou FAILED e processa um pedido de cada vez
+        # por order_id: depois da ultima tentativa nao houve cobranca.
+        await _compensate_after_payment(
+            order,
+            "Payment recorded FAILED",
+        )
+
+        raise PaymentRejected(
+            "Payment failed"
+        )
+
     except (
-        CircuitOpenError,
         TemporaryPaymentError,
         httpx.RequestError,
         TimeoutError,
@@ -487,22 +549,10 @@ async def process_payment_for_saga(
     if response.status_code == 422:
         # HTTP 422 deve garantir que nao ocorreu
         # nenhuma cobranca antes de compensar.
-        transition_saga(
-            order.order_id,
-            SagaState.PAYMENT_PENDING,
-            SagaState.COMPENSATION_PENDING,
+        await _compensate_after_payment(
+            order,
             "Payment rejected request",
         )
-
-        try:
-            await compensate_saga(order)
-
-        except InventoryCompensationPending:
-            logger.warning(
-                "Compensation pending for order %s",
-                order.order_id,
-            )
-            raise
 
         raise PaymentRejected(
             "Payment rejected request"

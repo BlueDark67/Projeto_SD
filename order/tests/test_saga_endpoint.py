@@ -8,6 +8,7 @@ import storage
 from fastapi.testclient import TestClient
 
 from main import app
+from resilience.circuit_breaker import CircuitOpenError
 from models.order import OrderStatus
 from services.saga_storage import SagaState, get_saga
 
@@ -334,4 +335,60 @@ def test_endpoint_payment_rejected(client, order_data):
     assert order.status == OrderStatus.FAILED
     assert saga["state"] == SagaState.ABORTED.value
 
+    assert storage.get_pending_outbox_events() == []
+
+
+def test_endpoint_circuit_open_returns_statement_payload(client, order_data):
+
+    async def reserve(order_id, event_id, quantity):
+        return successful_reservation(
+            order_id, event_id, quantity
+        )
+
+    async def release(order_id):
+        return httpx.Response(
+            200,
+            json={
+                "order_id": str(order_id),
+                "status": "RELEASED",
+            },
+            request=httpx.Request(
+                "POST",
+                "http://inventory:8005/inventory/release",
+            ),
+        )
+
+    with (
+        patch(
+            "services.saga_orchestrator.reserve_inventory",
+            new_callable=AsyncMock,
+            side_effect=reserve,
+        ),
+        patch(
+            "services.saga_orchestrator.process_payment",
+            new_callable=AsyncMock,
+            side_effect=CircuitOpenError("open"),
+        ),
+        patch(
+            "services.saga_orchestrator.release_inventory",
+            new_callable=AsyncMock,
+            side_effect=release,
+        ) as release_mock,
+    ):
+        response = client.post(
+            "/orders",
+            json=order_data,
+        )
+
+    assert response.status_code == 503
+    assert response.json() == {
+        "error": "Payment system unavailable, try again later"
+    }
+
+    release_mock.assert_awaited_once()
+
+    order, saga = saved_order_and_saga()
+
+    assert order.status == OrderStatus.FAILED
+    assert saga["state"] == SagaState.ABORTED.value
     assert storage.get_pending_outbox_events() == []

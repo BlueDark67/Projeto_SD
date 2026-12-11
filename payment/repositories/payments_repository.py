@@ -93,6 +93,18 @@ class PaymentsRepository:
             """, (str(order_id),)).fetchone()
         return Payment.model_validate(dict(row)) if row else None
 
+    def get_latest_attempt(self, order_id: UUID) -> Payment | None:
+        with self._connection() as connection:
+            row = connection.execute("""
+                SELECT a.id, a.order_id, o.amount, a.status, a.processed_at
+                FROM payment_attempts a
+                JOIN payment_orders o ON o.order_id = a.order_id
+                WHERE a.order_id = ?
+                ORDER BY a.processed_at DESC
+                LIMIT 1
+            """, (str(order_id),)).fetchone()
+        return Payment.model_validate(dict(row)) if row else None
+
     def save_attempt(self, payment: Payment) -> None:
         with self._connection() as connection:
             with self._transaction(connection):
