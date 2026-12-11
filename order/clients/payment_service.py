@@ -30,6 +30,26 @@ class TemporaryPaymentError(Exception):
     """Erro recuperável do Payment Service."""
 
 
+class PaymentFailedError(TemporaryPaymentError):
+    """
+    O Payment gravou a tentativa como FAILED (HTTP 500 com
+    status FAILED). Continua a ser repetivel, mas depois da
+    ultima tentativa o resultado e conhecido: nao houve cobranca.
+    """
+
+
+def _is_recorded_failure(response: httpx.Response) -> bool:
+    try:
+        body = response.json()
+    except ValueError:
+        return False
+
+    return (
+        isinstance(body, dict)
+        and body.get("status") == "FAILED"
+    )
+
+
 def should_retry_payment(error: Exception) -> bool:
     return isinstance(
         error,
@@ -65,6 +85,11 @@ async def process_payment(
             return response
 
         if response.status_code >= 500:
+            if _is_recorded_failure(response):
+                raise PaymentFailedError(
+                    f"Payment returned HTTP {response.status_code} FAILED"
+                )
+
             raise TemporaryPaymentError(
                 f"Payment returned HTTP {response.status_code}"
             )
