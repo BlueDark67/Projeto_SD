@@ -15,7 +15,7 @@ scrape_configs:
       - targets: ['catalog:8001']
 
   - job_name: 'order'
-    # Saga counters are collected from the orchestrator's existing /metrics endpoint.
+    metrics_path: /metrics
     static_configs:
       - targets: ['order:8002']
 
@@ -28,6 +28,7 @@ scrape_configs:
       - targets: ['payment:8004']
 
   - job_name: 'inventory'
+    metrics_path: /metrics
     static_configs:
       - targets: ['inventory:8005']
 

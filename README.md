@@ -699,6 +699,8 @@ Em Compose, o Inventory está disponível em `inventory:8005` na rede interna. E
 
 As métricas `saga_transactions_initiated_total`, `saga_transactions_success_total`, `saga_transactions_aborted_total` e `saga_compensations_executed_total` pertencem ao orquestrador. São recolhidas pelo job `order`, que as expõe em `/metrics`. O checkout executa a Saga: reservar, pagar e confirmar, com compensação (`release`) quando o pagamento falha.
 
+Em Compose e Kubernetes, as regras `saga:transactions_initiated:rate1m`, `saga:transactions_success:rate1m` e `saga:transactions_aborted:rate1m` calculam transações por segundo numa janela de um minuto. `saga:compensations_executed:rate1m` calcula a mesma taxa para tentativas de compensação por `outcome`.
+
 O CI publica a imagem `ticketmei-inventory` no GHCR com a etiqueta `sha-<Git SHA>` e atualiza `k8s/inventory/deployment.yaml`. O Argo CD sincroniza o manifesto em `main`. Para o primeiro arranque, o cluster precisa de acesso de leitura ao pacote GHCR e de armazenamento para o PVC de 1 Gi. Com o contexto global selecionado, verificar a imagem, o arranque e o volume:
 
 ```sh
@@ -741,6 +743,8 @@ Com o Catalog (porta 8001) e o Inventory a correr, a partir de `inventory/`:
 ```
 
 O primeiro comando define o stock apenas dos eventos do Catalog que ainda não o têm. O segundo repõe ainda o evento 1 com 20 bilhetes (`--test-tickets` altera o número), para o teste k6 da Saga. Os endereços vêm de `CATALOG_URL` e `INVENTORY_URL`; por omissão usam `127.0.0.1`, porque no Windows `localhost` atrasa cada pedido cerca de 2 s.
+
+O CI carrega o stock inicial do Catalog na stack de teste antes de executar o k6. Para carregar o stock numa stack Compose já iniciada, executar `docker compose exec -T inventory python -m seeds.seed_stock --catalog-url http://catalog:8001`.
 
 Correr o carregamento à mão, nunca duas vezes em simultâneo nem com vendas em curso: criar o stock é uma reposição completa, por isso uma segunda execução pode apagar reservas feitas entretanto. Antes de o automatizar no cluster, o Inventory precisa de uma operação que só crie o stock se ele não existir.
 

@@ -55,3 +55,17 @@ groups:
           severity: info
         annotations:
           summary: Order -> Payment circuit breaker is HALF-OPEN (probing Payment)
+
+  - name: saga
+    rules:
+      - record: saga:transactions_initiated:rate1m
+        expr: sum(rate(saga_transactions_initiated_total{job="order"}[1m]))
+
+      - record: saga:transactions_success:rate1m
+        expr: sum(rate(saga_transactions_success_total{job="order"}[1m]))
+
+      - record: saga:transactions_aborted:rate1m
+        expr: sum(rate(saga_transactions_aborted_total{job="order"}[1m]))
+
+      - record: saga:compensations_executed:rate1m
+        expr: sum by (outcome) (rate(saga_compensations_executed_total{job="order"}[1m]))

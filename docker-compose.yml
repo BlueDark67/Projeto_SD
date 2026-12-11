@@ -163,6 +163,7 @@ services:
       MAX_TICKETS_PER_ORDER: ${MAX_TICKETS_PER_ORDER:-4}
 
       ORDER_DATABASE_PATH: /var/lib/order/orders.db
+      INVENTORY_URL: http://inventory:8005
 
       # Payment
       PAYMENT_URL: http://payment:8004
@@ -189,6 +190,8 @@ services:
       rabbitmq:
         condition: service_healthy
       payment:
+        condition: service_healthy
+      inventory:
         condition: service_healthy
     healthcheck:
       test:

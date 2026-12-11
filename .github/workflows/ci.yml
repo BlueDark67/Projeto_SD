@@ -31,6 +31,9 @@ jobs:
       - name: Start stack and wait for healthy services
         run: docker compose up --detach --wait --wait-timeout 180
 
+      - name: Seed Inventory stock
+        run: docker compose exec -T inventory python -m seeds.seed_stock --catalog-url http://catalog:8001
+
       - name: Run k6 load test
         run: docker compose --profile testing run --rm k6
 
