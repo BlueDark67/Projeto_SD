@@ -78,3 +78,19 @@ async def create_payment(
     ).inc()
 
     return response
+
+
+async def get_payment_status(
+    order_id: UUID,
+) -> httpx.Response:
+    """
+    Consulta o estado de um pagamento sem o processar.
+
+    Nao passa pelo circuit breaker e nao conta em
+    payment_client_requests_total: essa metrica
+    mede apenas chamadas POST /payments.
+    """
+
+    return await _get_client().get(
+        f"{PAYMENT_URL}/payments/orders/{order_id}"
+    )
