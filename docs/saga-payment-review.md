@@ -65,3 +65,17 @@ O contrato do Inventory está em [inventory-api-contract.md](inventory-api-contr
 
 - O enunciado pede 20 sucessos e 980 compensações, mas uma reserva recusada não tem nada para libertar. Confirmar com o docente o que conta como compensação.
 - O Gateway está limitado a 5 pedidos por 60 s (Compose e Kubernetes), o que bloqueia 1000 utilizadores virtuais.
+
+## Estado em 11/12/2026
+
+Estes pontos foram tratados no Order e no Payment (revisão do código em `main`, `8ed5735`):
+
+| Ponto | Resolução |
+|---|---|
+| 1. Falha de pagamento tratada como desconhecida | Um 500 com `status: FAILED` (depois da última tentativa) liberta a reserva e a compra passa a `FAILED`. Um erro de armazenamento do Payment continua `PAYMENT_UNKNOWN`. |
+| 2. Reconciliação nunca executada | O worker da Saga resolve `PAYMENT_UNKNOWN` e `PAYMENT_PENDING` parados com o novo `GET /payments/orders/{order_id}` ([contrato](payment-api-contract.md)), sem repetir o `POST`. |
+| 3. Circuito aberto nem sempre significa «não cobrado» | Só o circuito aberto sem nenhuma chamada nesta invocação liberta e devolve o 503 do enunciado. Um timeout seguido de circuito aberto continua `PAYMENT_UNKNOWN`, sem `release`, até a consulta decidir. |
+| 4. Não voltar a chamar Payment depois de `FAILED` | Mantido: a reconciliação só consulta (GET). |
+| `reserve` sem resposta: repetir e, se desistir, `FAILED` + `release` | `RESERVATION_UNKNOWN` há mais de `SAGA_RESERVATION_GIVE_UP_SECONDS` (300 s) é libertada. |
+
+`NOT_FOUND` na consulta liberta a reserva, o que assume que nenhum `POST` atrasado ainda chega ao Payment; por isso a reconciliação só atua depois de `SAGA_RESERVATION_RECOVERY_GRACE_SECONDS` (60 s), superior ao tempo máximo de uma chamada com retries. Só foi verificado com testes unitários, não com a stack.

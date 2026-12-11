@@ -503,8 +503,9 @@ A compra guardada tem `order_id`, `customer_id`, `event_id`, `quantity`, `email`
 
 - Pedidos inválidos ou acima de `MAX_TICKETS_PER_ORDER` bilhetes devolvem `422`.
 - A compra é gravada como `PENDING` antes do pagamento. `CONFIRMED` e o evento `OrderCreated` são gravados na mesma transação (outbox) e publicados em `orders.exchange`.
-- Circuito OPEN: a compra passa a `FAILED` e o serviço devolve `503` com `{"error": "Payment system unavailable, try again later"}`, sem chamar o Payment.
-- Pagamento recusado: compra `FAILED` e `502`. Resultado desconhecido (timeout/erro de rede): compra mantida `PENDING` para reconciliação e `503` (`Payment result unknown`). Conflito de idempotência: `409`.
+- Circuito OPEN: a reserva é libertada, a compra passa a `FAILED` e o serviço devolve `503` com `{"error": "Payment system unavailable, try again later"}`, sem chamar o Payment. Se o `release` falhar, a Saga fica em `COMPENSATION_PENDING` e o worker de recuperação repete-o.
+- Pagamento recusado (`422`) ou falha gravada pelo Payment (`500` com `status: FAILED`, depois da última tentativa): reserva libertada, compra `FAILED` e `502`. Resultado desconhecido (timeout, erro de rede ou erro de armazenamento do Payment): compra mantida `PENDING`, Saga em `PAYMENT_UNKNOWN` e `503` (`Payment result unknown`). Conflito de idempotência: `409`.
+- Recuperação (worker, a cada `SAGA_RECOVERY_INTERVAL_SECONDS`): depois de `SAGA_RESERVATION_RECOVERY_GRACE_SECONDS` sem progresso, uma Saga em `PAYMENT_UNKNOWN` (ou `PAYMENT_PENDING` após um reinício) é resolvida com `GET /payments/orders/{order_id}` do Payment, sem repetir o `POST /payments`: `SUCCESS` confirma a compra e publica `OrderCreated`; `FAILED` ou `NOT_FOUND` libertam a reserva e a compra passa a `FAILED`; `PROCESSING` ou erro mantêm o estado. Uma reserva em `RESERVATION_UNKNOWN` há mais de `SAGA_RESERVATION_GIVE_UP_SECONDS` é libertada (o `release` bloqueia um `reserve` atrasado) e a compra passa a `FAILED`.
 - Se o evento não puder ser publicado, o evento fica pendente no outbox, é reenviado pelo worker de recuperação e o pedido devolve `503`.
 - O `total_amount` é calculado com o preço fixo `TICKET_PRICE_EUR`.
 
@@ -522,6 +523,9 @@ A compra guardada tem `order_id`, `customer_id`, `event_id`, `quantity`, `email`
 | `CB_FAILURE_THRESHOLD` | `3` | Falhas ou respostas lentas consecutivas que abrem o circuito |
 | `CB_LATENCY_THRESHOLD` | `5` (`2` em Compose e Kubernetes) | Latência (s) a partir da qual uma resposta conta como falha; tem de ser inferior a `PAYMENT_TIMEOUT` |
 | `CB_RECOVERY_TIMEOUT` | `15` | Tempo (s) em OPEN antes de passar a HALF-OPEN |
+| `SAGA_RECOVERY_INTERVAL_SECONDS` | `10` | Intervalo (s) do worker de recuperação da Saga |
+| `SAGA_RESERVATION_RECOVERY_GRACE_SECONDS` | `60` | Carência (s) antes de retomar ou reconciliar uma Saga parada; deve exceder o tempo máximo de uma chamada ao Payment com retries |
+| `SAGA_RESERVATION_GIVE_UP_SECONDS` | `300` | Tempo (s) em `RESERVATION_UNKNOWN` a partir do qual se liberta a reserva e se desiste |
 
 O circuito tem os estados CLOSED, OPEN e HALF-OPEN. Em HALF-OPEN só passa um pedido de teste: se for bem-sucedido e rápido fecha o circuito, caso contrário volta a OPEN. Com o circuito OPEN os retries são suspensos imediatamente.
 
@@ -693,7 +697,7 @@ Guarda o stock de bilhetes por evento (`event_id`, `total_tickets`, `available_t
 
 Em Compose, o Inventory está disponível em `inventory:8005` na rede interna. Em Kubernetes, a NetworkPolicy permite ligações dos pods Order e Prometheus no namespace `ticketmei`. Nos dois ambientes, o Prometheus recolhe `/metrics` a cada 5 segundos. A consulta `up{job=~"inventory|order"}` deve devolver 1 para cada alvo ativo. Em Kubernetes, os alvos são descobertos pelas anotações dos pods.
 
-As métricas `saga_transactions_initiated_total`, `saga_transactions_success_total`, `saga_transactions_aborted_total` e `saga_compensations_executed_total` pertencem ao orquestrador. Serão recolhidas pelo job `order` assim que o Order as expuser em `/metrics`. A implementação atual do checkout ainda não executa a Saga.
+As métricas `saga_transactions_initiated_total`, `saga_transactions_success_total`, `saga_transactions_aborted_total` e `saga_compensations_executed_total` pertencem ao orquestrador. São recolhidas pelo job `order`, que as expõe em `/metrics`. O checkout executa a Saga: reservar, pagar e confirmar, com compensação (`release`) quando o pagamento falha.
 
 O CI publica a imagem `ticketmei-inventory` no GHCR com a etiqueta `sha-<Git SHA>` e atualiza `k8s/inventory/deployment.yaml`. O Argo CD sincroniza o manifesto em `main`. Para o primeiro arranque, o cluster precisa de acesso de leitura ao pacote GHCR e de armazenamento para o PVC de 1 Gi. Com o contexto global selecionado, verificar a imagem, o arranque e o volume:
 
@@ -1086,7 +1090,7 @@ O enunciado permite a utilização de ferramentas de IA, desde que identificadas
 |---|---|
 | OpenAI Codex | Apoio ao desenvolvimento e à validação de Catalog, Notification e Payment (API, SQLite, idempotência, falhas, métricas, testes e contentor), aos manifestos anteriores e à preparação documental das integrações e do teste de carga; sem execução do novo ensaio k6 |
 | GitHub Copilot | Coautor dos commits automáticos de atualização das imagens em `k8s/` |
-| Claude Code | Análise da conformidade com o enunciado, importação do dashboard RabbitMQ-Overview, desenvolvimento dos testes k6 e documentação; desenvolvimento do serviço Inventory (contrato HTTP, código, testes, Dockerfile, script de carregamento de stock e documentação); endpoint de consulta `GET /payments/orders/{order_id}` do Payment |
+| Claude Code | Análise da conformidade com o enunciado, importação do dashboard RabbitMQ-Overview, desenvolvimento dos testes k6 e documentação; desenvolvimento do serviço Inventory (contrato HTTP, código, testes, Dockerfile, script de carregamento de stock e documentação); endpoint de consulta `GET /payments/orders/{order_id}` do Payment, tratamento do circuito aberto e das falhas definitivas na Saga, e reconciliação de pagamentos desconhecidos e reservas paradas |
 
 OpenAI Codex apoiou a criação da estrutura FastAPI, modelos, validações, endpoint, persistência SQLite, testes, documentação e verificações locais das etapas 3–12. Também apoiou os roteiros das etapas 13.1–16.1 e a atualização dos READMEs; não executou o ensaio de carga nesta preparação.
 
