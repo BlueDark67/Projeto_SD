@@ -4,7 +4,9 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 
-from model.payment import Payment, PaymentCreate, PaymentStatus
+from uuid import UUID
+
+from model.payment import Payment, PaymentCreate, PaymentLookup, PaymentStatus
 from model.fault_configuration import FaultConfiguration
 from repositories.payments_repository import PaymentAmountConflict
 from services.payments_service import PaymentsService
@@ -80,3 +82,24 @@ async def create_payment(
     else:
         response.status_code = 201 if created else 200
     return result
+
+
+@router.get(
+    "/orders/{order_id}",
+    response_model=PaymentLookup,
+    summary="Look up the payment state of an order without processing it",
+    description=(
+        "Read-only. Always 200 with status SUCCESS, FAILED, PROCESSING (a request "
+        "for this order is in progress in this process) or NOT_FOUND."
+    ),
+    responses={500: {"description": "Payment storage unavailable"}},
+)
+async def get_payment_by_order(
+    order_id: UUID,
+    service: Annotated[PaymentsService, Depends(get_payments_service)],
+):
+    try:
+        return await service.lookup(order_id)
+    except (OSError, sqlite3.Error):
+        logger.exception("Payment storage operation failed")
+        raise HTTPException(status_code=500, detail="Payment storage unavailable") from None
