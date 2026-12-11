@@ -46,6 +46,7 @@ from services.saga_orchestrator import (
     InventoryReservationUnknown,
     InventoryStockError,
     PaymentRejected,
+    PaymentUnavailable,
     PaymentResultUnknown,
     process_payment_for_saga,
     reserve_for_saga,
@@ -388,6 +389,25 @@ async def create_order(order: OrderCreate):
                 503,
                 "Inventory compensation pending",
                 new_order,
+            )
+
+        except PaymentUnavailable:
+            logger.warning(
+                "Payment circuit open for order %s",
+                new_order.order_id,
+            )
+
+            count_order(new_order)
+
+            # Payload exato do enunciado.
+            return JSONResponse(
+                status_code=503,
+                content={
+                    "error": (
+                        "Payment system unavailable, "
+                        "try again later"
+                    ),
+                },
             )
 
         except PaymentRejected:
