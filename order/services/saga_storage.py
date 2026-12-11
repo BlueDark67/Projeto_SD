@@ -1,7 +1,7 @@
-
 from contextlib import closing
 from datetime import datetime, timezone
 from enum import Enum
+import time
 from uuid import UUID
 
 from monitoring.metrics import (
@@ -11,6 +11,7 @@ from monitoring.metrics import (
 )
 from models.order import OrderResponse, OrderStatus
 from storage import _connect
+from services.saga_leases import current_saga_lease_token
 
 
 class SagaState(str, Enum):
@@ -235,6 +236,18 @@ def transition_saga(
                     updated_at = ?
                 WHERE order_id = ?
                   AND state = ?
+                  AND (
+                      NOT EXISTS (
+                          SELECT 1 FROM saga_leases l
+                          WHERE l.order_id = saga_transactions.order_id
+                      )
+                      OR EXISTS (
+                          SELECT 1 FROM saga_leases l
+                          WHERE l.order_id = saga_transactions.order_id
+                            AND l.owner_token = ?
+                            AND l.expires_at_ms > ?
+                      )
+                  )
                 """,
                 (
                     new_state.value,
@@ -242,6 +255,8 @@ def transition_saga(
                     _now(),
                     str(order_id),
                     expected_state.value,
+                    current_saga_lease_token(order_id),
+                    time.time_ns() // 1_000_000,
                 ),
             )
 
@@ -331,12 +346,26 @@ def complete_saga_with_outbox(
                     updated_at = ?
                 WHERE order_id = ?
                   AND state = ?
+                  AND (
+                      NOT EXISTS (
+                          SELECT 1 FROM saga_leases l
+                          WHERE l.order_id = saga_transactions.order_id
+                      )
+                      OR EXISTS (
+                          SELECT 1 FROM saga_leases l
+                          WHERE l.order_id = saga_transactions.order_id
+                            AND l.owner_token = ?
+                            AND l.expires_at_ms > ?
+                      )
+                  )
                 """,
                 (
                     SagaState.COMPLETED.value,
                     now,
                     str(order.order_id),
                     expected_state.value,
+                    current_saga_lease_token(order.order_id),
+                    time.time_ns() // 1_000_000,
                 ),
             )
 
@@ -410,12 +439,26 @@ def abort_compensated_saga(
                     updated_at = ?
                 WHERE order_id = ?
                   AND state = ?
+                  AND (
+                      NOT EXISTS (
+                          SELECT 1 FROM saga_leases l
+                          WHERE l.order_id = saga_transactions.order_id
+                      )
+                      OR EXISTS (
+                          SELECT 1 FROM saga_leases l
+                          WHERE l.order_id = saga_transactions.order_id
+                            AND l.owner_token = ?
+                            AND l.expires_at_ms > ?
+                      )
+                  )
                 """,
                 (
                     SagaState.ABORTED.value,
                     now,
                     str(order_id),
                     SagaState.COMPENSATION_PENDING.value,
+                    current_saga_lease_token(order_id),
+                    time.time_ns() // 1_000_000,
                 ),
             )
 
@@ -492,6 +535,18 @@ def abort_saga_without_reservation(
                     updated_at = ?
                 WHERE order_id = ?
                   AND state = ?
+                  AND (
+                      NOT EXISTS (
+                          SELECT 1 FROM saga_leases l
+                          WHERE l.order_id = saga_transactions.order_id
+                      )
+                      OR EXISTS (
+                          SELECT 1 FROM saga_leases l
+                          WHERE l.order_id = saga_transactions.order_id
+                            AND l.owner_token = ?
+                            AND l.expires_at_ms > ?
+                      )
+                  )
                 """,
                 (
                     SagaState.ABORTED.value,
@@ -499,6 +554,8 @@ def abort_saga_without_reservation(
                     now,
                     str(order_id),
                     expected_state.value,
+                    current_saga_lease_token(order_id),
+                    time.time_ns() // 1_000_000,
                 ),
             )
 

@@ -131,6 +131,30 @@ def _initialize_schema(connection: sqlite3.Connection) -> None:
         """
     )
 
+    # -----------------------------------------
+    # SAGA LEASES - CONTROLO DE CONCORRENCIA
+    # -----------------------------------------
+
+    connection.execute(
+        """
+        CREATE TABLE IF NOT EXISTS saga_leases (
+            order_id TEXT PRIMARY KEY,
+            owner_token TEXT NOT NULL,
+            expires_at_ms INTEGER NOT NULL,
+            FOREIGN KEY (order_id)
+                REFERENCES saga_transactions(order_id)
+                ON DELETE CASCADE
+        )
+        """
+    )
+
+    connection.execute(
+        """
+        CREATE INDEX IF NOT EXISTS idx_saga_leases_expiry
+        ON saga_leases(expires_at_ms)
+        """
+    )
+
     connection.commit()
 
 

@@ -1,4 +1,3 @@
-
 import asyncio
 import logging
 import os
@@ -55,6 +54,8 @@ from services.saga_orchestrator import (
 from services.saga_recovery import (
     saga_compensation_recovery_worker,
 )
+
+from services.saga_leases import saga_lease
 
 from services.saga_storage import (
     create_order_with_saga,
@@ -290,151 +291,152 @@ async def create_order(order: OrderCreate):
             detail="Order storage unavailable",
         ) from error
 
-    # ----------------------------------
-    # ETAPA 2: INVENTORY RESERVE
-    # ----------------------------------
+    async with saga_lease(new_order.order_id):
+        # ----------------------------------
+        # ETAPA 2: INVENTORY RESERVE
+        # ----------------------------------
 
-    try:
-        await reserve_for_saga(new_order)
+        try:
+            await reserve_for_saga(new_order)
 
-    except InventoryStockError:
-        logger.info(
-            "Insufficient inventory for order %s",
-            new_order.order_id,
-        )
+        except InventoryStockError:
+            logger.info(
+                "Insufficient inventory for order %s",
+                new_order.order_id,
+            )
 
-        count_order(new_order)
+            count_order(new_order)
 
-        return error_response(
-            409,
-            "Insufficient stock",
-            new_order,
-        )
-
-    except InventoryConflictError as error:
-        logger.warning(
-            "Inventory conflict for order %s: %s",
-            new_order.order_id,
-            error,
-        )
-
-        count_order(new_order)
-
-        # EVENT_NOT_FOUND termina definitivamente
-        # a encomenda no orquestrador.
-        if str(error) == "Event not found in Inventory":
             return error_response(
-                404,
-                "Event not found",
+                409,
+                "Insufficient stock",
                 new_order,
             )
 
-        # Um conflito de ID pode necessitar
-        # de reconciliacao antes de abortar.
-        return error_response(
-            503,
-            "Inventory reservation requires reconciliation",
-            new_order,
-        )
+        except InventoryConflictError as error:
+            logger.warning(
+                "Inventory conflict for order %s: %s",
+                new_order.order_id,
+                error,
+            )
 
-    except InventoryReservationUnknown:
-        logger.warning(
-            "Inventory reservation result unknown for %s",
-            new_order.order_id,
-        )
+            count_order(new_order)
+
+            # EVENT_NOT_FOUND termina definitivamente
+            # a encomenda no orquestrador.
+            if str(error) == "Event not found in Inventory":
+                return error_response(
+                    404,
+                    "Event not found",
+                    new_order,
+                )
+
+            # Um conflito de ID pode necessitar
+            # de reconciliacao antes de abortar.
+            return error_response(
+                503,
+                "Inventory reservation requires reconciliation",
+                new_order,
+            )
+
+        except InventoryReservationUnknown:
+            logger.warning(
+                "Inventory reservation result unknown for %s",
+                new_order.order_id,
+            )
+
+            count_order(new_order)
+
+            return error_response(
+                503,
+                "Inventory reservation result unknown",
+                new_order,
+            )
+
+        # ----------------------------------
+        # ETAPA 3: PAYMENT
+        # ----------------------------------
+
+        try:
+            await process_payment_for_saga(new_order)
+
+        except PaymentResultUnknown:
+            logger.warning(
+                "Payment result unknown for order %s",
+                new_order.order_id,
+            )
+
+            # Nao cancelar nem libertar bilhetes:
+            # o pagamento pode ter sido aprovado.
+            count_order(new_order)
+
+            return error_response(
+                503,
+                "Payment result unknown",
+                new_order,
+            )
+
+        except InventoryCompensationPending:
+            logger.warning(
+                "Compensation pending for order %s",
+                new_order.order_id,
+            )
+
+            count_order(new_order)
+
+            return error_response(
+                503,
+                "Inventory compensation pending",
+                new_order,
+            )
+
+        except PaymentRejected:
+            logger.info(
+                "Payment rejected for order %s",
+                new_order.order_id,
+            )
+
+            # A compensacao ja foi confirmada.
+            count_order(new_order)
+
+            return error_response(
+                502,
+                "Payment rejected",
+                new_order,
+            )
+
+        # ----------------------------------
+        # ETAPA 4: OUTBOX
+        # ----------------------------------
+
+        # Neste ponto, process_payment_for_saga
+        # ja confirmou atomicamente:
+        #
+        #   Order = CONFIRMED
+        #   Saga = COMPLETED
+        #   Outbox = OrderCreated pendente
+
+        try:
+            await publish_confirmed_order(new_order)
+
+        except HTTPException:
+            # A encomenda permanece CONFIRMED.
+            # O worker do Outbox pode publicar depois.
+            count_order(new_order)
+            raise
+
+        # ----------------------------------
+        # ETAPA 5: RESULTADO FINAL
+        # ----------------------------------
 
         count_order(new_order)
 
-        return error_response(
-            503,
-            "Inventory reservation result unknown",
-            new_order,
-        )
-
-    # ----------------------------------
-    # ETAPA 3: PAYMENT
-    # ----------------------------------
-
-    try:
-        await process_payment_for_saga(new_order)
-
-    except PaymentResultUnknown:
-        logger.warning(
-            "Payment result unknown for order %s",
-            new_order.order_id,
-        )
-
-        # Nao cancelar nem libertar bilhetes:
-        # o pagamento pode ter sido aprovado.
-        count_order(new_order)
-
-        return error_response(
-            503,
-            "Payment result unknown",
-            new_order,
-        )
-
-    except InventoryCompensationPending:
-        logger.warning(
-            "Compensation pending for order %s",
-            new_order.order_id,
-        )
-
-        count_order(new_order)
-
-        return error_response(
-            503,
-            "Inventory compensation pending",
-            new_order,
-        )
-
-    except PaymentRejected:
         logger.info(
-            "Payment rejected for order %s",
+            "Order %s successfully confirmed",
             new_order.order_id,
         )
 
-        # A compensacao ja foi confirmada.
-        count_order(new_order)
-
-        return error_response(
-            502,
-            "Payment rejected",
-            new_order,
-        )
-
-    # ----------------------------------
-    # ETAPA 4: OUTBOX
-    # ----------------------------------
-
-    # Neste ponto, process_payment_for_saga
-    # ja confirmou atomicamente:
-    #
-    #   Order = CONFIRMED
-    #   Saga = COMPLETED
-    #   Outbox = OrderCreated pendente
-
-    try:
-        await publish_confirmed_order(new_order)
-
-    except HTTPException:
-        # A encomenda permanece CONFIRMED.
-        # O worker do Outbox pode publicar depois.
-        count_order(new_order)
-        raise
-
-    # ----------------------------------
-    # ETAPA 5: RESULTADO FINAL
-    # ----------------------------------
-
-    count_order(new_order)
-
-    logger.info(
-        "Order %s successfully confirmed",
-        new_order.order_id,
-    )
-
-    return new_order
+        return new_order
 
 
 @app.get(

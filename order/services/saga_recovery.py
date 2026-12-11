@@ -1,4 +1,3 @@
-
 import asyncio
 import logging
 import os
@@ -9,6 +8,7 @@ from services.saga_orchestrator import (
     InventoryCompensationPending,
     compensate_saga,
 )
+from services.saga_leases import saga_lease, SagaLeaseUnavailable
 from services.saga_storage import (
     get_pending_compensations,
 )
@@ -57,7 +57,13 @@ async def recover_pending_compensations() -> dict:
             continue
 
         try:
-            await compensate_saga(order)
+            async with saga_lease(order_id):
+                # Voltar a confirmar o estado depois de obter o lease.
+                from services.saga_storage import get_saga, SagaState
+                current = get_saga(order_id)
+                if current is None or current["state"] != SagaState.COMPENSATION_PENDING.value:
+                    continue
+                await compensate_saga(order)
 
             recovered += 1
 
@@ -65,6 +71,10 @@ async def recover_pending_compensations() -> dict:
                 "Saga compensation recovered for %s",
                 order_id,
             )
+
+        except SagaLeaseUnavailable:
+            logger.debug("Saga %s is being processed elsewhere", order_id)
+            continue
 
         except InventoryCompensationPending:
             failed += 1
