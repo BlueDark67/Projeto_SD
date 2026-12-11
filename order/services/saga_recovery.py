@@ -142,6 +142,13 @@ async def saga_compensation_recovery_worker() -> None:
                     "Unexpected error in Saga recovery worker"
                 )
 
+            try:
+                reservation_result = await recover_interrupted_reservations()
+                if reservation_result["pending_found"]:
+                    logger.info("Reservation recovery: %s", reservation_result)
+            except Exception:
+                logger.exception("Unexpected reservation recovery worker error")
+
             await asyncio.sleep(
                 RECOVERY_INTERVAL_SECONDS
             )
@@ -151,3 +158,117 @@ async def saga_compensation_recovery_worker() -> None:
             "Saga compensation recovery worker stopped"
         )
         raise
+
+# ---------------------------------------------
+# ETAPA 37 - RECUPERACAO DE RESERVAS
+# ---------------------------------------------
+
+from datetime import datetime, timezone
+
+from services.saga_orchestrator import (
+    InventoryStockError,
+    InventoryConflictError,
+    InventoryReservationUnknown,
+    PaymentResultUnknown,
+    PaymentRejected,
+    reserve_for_saga,
+    process_payment_for_saga,
+)
+from services.saga_storage import SagaState, get_recoverable_sagas, get_saga
+
+RESERVATION_RECOVERY_GRACE_SECONDS = float(
+    os.getenv("SAGA_RESERVATION_RECOVERY_GRACE_SECONDS", "60")
+)
+
+_RECOVERABLE_RESERVATION_STATES = frozenset({
+    SagaState.RESERVE_PENDING.value,
+    SagaState.RESERVATION_UNKNOWN.value,
+    SagaState.RESERVED.value,
+})
+
+
+def _reservation_is_stale(updated_at: str, now: datetime) -> bool:
+    """Nao retoma operacoes acabadas de criar, mesmo antes de obterem lease."""
+    last_update = datetime.fromisoformat(updated_at)
+    if last_update.tzinfo is None:
+        # As datas da Saga sao sempre UTC; tolerar ficheiros antigos.
+        last_update = last_update.replace(tzinfo=timezone.utc)
+    return (now - last_update).total_seconds() >= RESERVATION_RECOVERY_GRACE_SECONDS
+
+
+async def recover_interrupted_reservations() -> dict:
+    """Retoma exclusivamente Sagas sem uma tentativa de pagamento registada.
+
+    RESERVED e seguro para iniciar pagamento porque o processo normal grava
+    PAYMENT_PENDING *antes* de chamar o Payment. Nunca retoma PAYMENT_PENDING
+    ou PAYMENT_UNKNOWN: o pagamento pode ter sido executado.
+
+    A reserva usa sempre o order_id original, idempotente no Inventory.
+    O lease e verificado pelas transicoes SQLite apos chamadas externas.
+    """
+    if RESERVATION_RECOVERY_GRACE_SECONDS < 0:
+        raise ValueError("Reservation recovery grace must not be negative")
+
+    now = datetime.now(timezone.utc)
+    candidates = [
+        saga for saga in get_recoverable_sagas()
+        if saga["state"] in _RECOVERABLE_RESERVATION_STATES
+        and _reservation_is_stale(saga["updated_at"], now)
+    ]
+    recovered = 0
+    failed = 0
+    skipped = 0
+
+    for candidate in candidates:
+        order_id = UUID(candidate["order_id"])
+        try:
+            async with saga_lease(order_id):
+                # Voltar a verificar: outro processo pode ter terminado entretanto.
+                current = get_saga(order_id)
+                if (
+                    current is None
+                    or current["state"] not in _RECOVERABLE_RESERVATION_STATES
+                    or not _reservation_is_stale(current["updated_at"], datetime.now(timezone.utc))
+                ):
+                    skipped += 1
+                    continue
+
+                order = get_order(order_id)
+                if order is None or order.status.value != "PENDING":
+                    logger.error("Inconsistent order during recovery: %s", order_id)
+                    failed += 1
+                    continue
+
+                if current["state"] != SagaState.RESERVED.value:
+                    await reserve_for_saga(order)
+
+                # process_payment_for_saga persiste PAYMENT_PENDING ANTES de
+                # qualquer chamada remota. Nao repetimos pagamentos desconhecidos.
+                await process_payment_for_saga(order)
+                recovered += 1
+                logger.info("Interrupted reservation recovered: %s", order_id)
+
+        except SagaLeaseUnavailable:
+            skipped += 1
+        except (InventoryStockError, PaymentRejected):
+            # Falha definitiva ja ficou persistida na Saga/Order.
+            recovered += 1
+        except (
+            InventoryReservationUnknown,
+            InventoryConflictError,
+            PaymentResultUnknown,
+            InventoryCompensationPending,
+        ) as error:
+            # Estado permanece pendente/reconciliavel.
+            logger.warning("Saga recovery pending for %s: %s", order_id, error)
+            failed += 1
+        except Exception:
+            logger.exception("Unexpected reservation recovery error for %s", order_id)
+            failed += 1
+
+    return {
+        "pending_found": len(candidates),
+        "recovered": recovered,
+        "failed": failed,
+        "skipped": skipped,
+    }
