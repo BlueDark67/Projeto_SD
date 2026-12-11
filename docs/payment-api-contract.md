@@ -214,6 +214,28 @@ Usar o formato padrão de validação FastAPI: objeto com `detail` contendo a li
 - Um timeout em Order significa que não recebeu resposta a tempo. Payment pode ainda estar a processar ou já ter concluído com sucesso. Repetir o mesmo `order_id` e montante, sem criar outra compra para repetir o pagamento.
 - Não limpar a associação nem um sucesso devido a uma alteração da configuração de falhas. A [proposta da etapa 2](payment-storage-design.md) define armazenamento e durabilidade com uma réplica e um processo. Não admite múltiplos processos/réplicas sem revisão da coordenação.
 
+## Consulta: GET /payments/orders/{order_id}
+
+Só de leitura: nunca processa, nunca aplica a configuração de falhas, não toma o lock da compra e não altera a base de dados. Serve para o Order saber o que aconteceu a um pagamento depois de um timeout ou de uma falha de ligação, sem repetir a cobrança. Não conta em `payment_requests_total` nem no histograma.
+
+Responde sempre `200` com um corpo `{"order_id", "status", "payment"}`:
+
+| `status` | `payment` | Significado |
+|---|---|---|
+| `SUCCESS` | Payment original | Existe um sucesso para a compra. É definitivo. |
+| `FAILED` | Última tentativa falhada | Há tentativas, todas falhadas, e nenhuma em curso. |
+| `PROCESSING` | `null` | Neste processo, um `POST /payments` desta compra está em curso ou à espera do lock. |
+| `NOT_FOUND` | `null` | Não há nenhuma tentativa registada. Inclui uma compra associada cuja tentativa nunca foi gravada (por exemplo, reinício a meio). |
+
+```json
+{"order_id": "3f2b8a52-9c1e-4d7a-8f0b-2a6c1d9e4b10", "status": "NOT_FOUND", "payment": null}
+```
+
+- `order_id` que não seja UUID: `422`. Erro de armazenamento: `500` com `{"detail": "Payment storage unavailable"}`.
+- `SUCCESS` tem prioridade sobre `PROCESSING`: se já há sucesso, os pedidos em espera vão devolvê-lo sem nova cobrança.
+- `PROCESSING` só é fiável com uma réplica e um processo, como o resto do desenho. Um `NOT_FOUND` ou `FAILED` pode ficar desatualizado se um pedido atrasado ainda chegar ao Payment; por isso o Order só deve agir sobre ele passado um tempo superior ao timeout das suas chamadas.
+- `PROCESSING` e erros de rede não permitem concluir nada: o Order mantém a compra pendente e volta a consultar.
+
 ## Interpretação pelo cliente Order
 
 Order só considera pagamento bem-sucedido quando recebe `200` ou `201`, um objeto Payment válido com `status: "SUCCESS"` e `order_id`/`amount` correspondentes ao pedido. Só depois pode confirmar a compra e publicar `OrderCreated`.

@@ -19,7 +19,7 @@ O Payment está integrado no Order, no Compose, no Kubernetes, no Prometheus/Gra
 
 Responsabilidades: a Pessoa 1 ficou com Order/CB/retry, a Pessoa 2 com Catalog/Notification/Payment e a Pessoa 3 com infraestrutura/monitorização/k6.
 
-Payment disponibiliza `POST /payments`, `POST /payments/configure-faults` e `GET /metrics` na porta interna 8004 (`http://payment:8004`), sem exposição externa no Kubernetes. A configuração substitui `error_rate` (0 a 1) e `delay_seconds` (≥ 0); ambos a zero repõem o funcionamento normal, sem reiniciar o serviço. As métricas são `payment_requests_total{http_status}` e `payment_processing_duration_seconds`.
+Payment disponibiliza `POST /payments`, `GET /payments/orders/{order_id}` (consulta só de leitura: `SUCCESS`, `FAILED`, `PROCESSING` ou `NOT_FOUND`, ver [contrato](docs/payment-api-contract.md#consulta-get-paymentsordersorder_id)), `POST /payments/configure-faults` e `GET /metrics` na porta interna 8004 (`http://payment:8004`), sem exposição externa no Kubernetes. A configuração substitui `error_rate` (0 a 1) e `delay_seconds` (≥ 0); ambos a zero repõem o funcionamento normal, sem reiniciar o serviço. As métricas são `payment_requests_total{http_status}` e `payment_processing_duration_seconds`.
 
 ### Integrações pendentes de Payment
 
@@ -557,7 +557,7 @@ Os caminhos da tabela seguinte são relativos a `payment/`.
 | `tests/test_fault_configuration.py` | Testes de validação HTTP, reposição, isolamento e concorrência. |
 | `model/payment.py` | Modelos PaymentCreate, PaymentStatus e Payment, com validação e serialização. |
 | `tests/test_payment_models.py` | Testes unitários dos modelos e exemplos do contrato. |
-| `controller/payments_controller.py` | POST /payments e respostas HTTP. |
+| `controller/payments_controller.py` | POST /payments, GET /payments/orders/{order_id} e respostas HTTP. |
 | `services/payments_service.py` | Processamento simulado e recuperação de sucesso anterior. |
 | `services/order_locks.py` | Locks por compra com contagem de detentores e pedidos à espera. |
 | `services/thread_operations.py` | Conclusão das operações em thread antes de propagar cancelamento. |
@@ -1086,7 +1086,7 @@ O enunciado permite a utilização de ferramentas de IA, desde que identificadas
 |---|---|
 | OpenAI Codex | Apoio ao desenvolvimento e à validação de Catalog, Notification e Payment (API, SQLite, idempotência, falhas, métricas, testes e contentor), aos manifestos anteriores e à preparação documental das integrações e do teste de carga; sem execução do novo ensaio k6 |
 | GitHub Copilot | Coautor dos commits automáticos de atualização das imagens em `k8s/` |
-| Claude Code | Análise da conformidade com o enunciado, importação do dashboard RabbitMQ-Overview, desenvolvimento dos testes k6 e documentação; desenvolvimento do serviço Inventory (contrato HTTP, código, testes, Dockerfile, script de carregamento de stock e documentação) |
+| Claude Code | Análise da conformidade com o enunciado, importação do dashboard RabbitMQ-Overview, desenvolvimento dos testes k6 e documentação; desenvolvimento do serviço Inventory (contrato HTTP, código, testes, Dockerfile, script de carregamento de stock e documentação); endpoint de consulta `GET /payments/orders/{order_id}` do Payment |
 
 OpenAI Codex apoiou a criação da estrutura FastAPI, modelos, validações, endpoint, persistência SQLite, testes, documentação e verificações locais das etapas 3–12. Também apoiou os roteiros das etapas 13.1–16.1 e a atualização dos READMEs; não executou o ensaio de carga nesta preparação.
 
