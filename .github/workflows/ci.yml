@@ -32,7 +32,8 @@ jobs:
         run: docker compose up --detach --wait --wait-timeout 180
 
       - name: Seed Inventory stock
-        run: docker compose exec -T inventory python -m seeds.seed_stock --catalog-url http://catalog:8001
+        # Cover the full k6 run even if requests concentrate on one event.
+        run: docker compose exec -T inventory python -m seeds.seed_stock --catalog-url http://catalog:8001 --min-tickets 20000
 
       - name: Run k6 load test
         run: docker compose --profile testing run --rm k6

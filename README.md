@@ -744,7 +744,7 @@ Com o Catalog (porta 8001) e o Inventory a correr, a partir de `inventory/`:
 
 O primeiro comando define o stock apenas dos eventos do Catalog que ainda não o têm. O segundo repõe ainda o evento 1 com 20 bilhetes (`--test-tickets` altera o número), para o teste k6 da Saga. Os endereços vêm de `CATALOG_URL` e `INVENTORY_URL`; por omissão usam `127.0.0.1`, porque no Windows `localhost` atrasa cada pedido cerca de 2 s.
 
-O CI carrega o stock inicial do Catalog na stack de teste antes de executar o k6. Para carregar o stock numa stack Compose já iniciada, executar `docker compose exec -T inventory python -m seeds.seed_stock --catalog-url http://catalog:8001`.
+Antes do k6, o CI usa `--min-tickets 20000` para criar stock suficiente em cada evento da stack de teste. Assim, esgotar um evento não interfere com a medição do circuit breaker. A opção aplica-se apenas a eventos sem stock. Para reproduzir o ensaio localmente, usar volumes de teste novos e executar `docker compose exec -T inventory python -m seeds.seed_stock --catalog-url http://catalog:8001 --min-tickets 20000`. O limite de 20 bilhetes do ensaio da Saga continua a ser definido por `--test-event-id`.
 
 Correr o carregamento à mão, nunca duas vezes em simultâneo nem com vendas em curso: criar o stock é uma reposição completa, por isso uma segunda execução pode apagar reservas feitas entretanto. Antes de o automatizar no cluster, o Inventory precisa de uma operação que só crie o stock se ele não existir.
 

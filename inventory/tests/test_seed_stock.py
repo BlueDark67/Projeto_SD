@@ -43,6 +43,12 @@ class SeedStockTests(unittest.TestCase):
         seed(CATALOG, INVENTORY, test_event_id=1, request=services)
         self.assertEqual(services.posts, [{"event_id": 1, "total_tickets": 20}])
 
+    def test_minimum_applies_only_to_new_regular_events(self):
+        events = EVENTS + [{"id": 3, "total_tickets": 900}, {"id": 4, "total_tickets": 50}]
+        services = FakeServices(events, stock={1: 7})
+        seed(CATALOG, INVENTORY, test_event_id=4, request=services, min_tickets=800)
+        self.assertEqual(services.stock, {1: 7, 2: 800, 3: 900, 4: 20})
+
     def test_test_event_ticket_count_can_be_changed(self):
         services = FakeServices(EVENTS)
         seed(CATALOG, INVENTORY, test_event_id=2, test_tickets=5, request=services)

@@ -30,6 +30,8 @@ def seed(
     test_event_id: int | None = None,
     test_tickets: int = 20,
     request=http_json,
+    *,
+    min_tickets: int = 0,
 ) -> int:
     """Return the number of events whose stock was set."""
 
@@ -51,7 +53,7 @@ def seed(
             continue
         status, _ = call("GET", f"{inventory_url}/inventory/{event['id']}", expected=(200, 404))
         if status == 404:
-            set_stock(event["id"], event["total_tickets"])
+            set_stock(event["id"], max(event["total_tickets"], min_tickets))
             count += 1
     if test_event_id is not None:
         set_stock(test_event_id, test_tickets)
@@ -67,8 +69,17 @@ def main():
     )
     parser.add_argument("--test-event-id", type=int, help="reset this event for the k6 test")
     parser.add_argument("--test-tickets", type=int, default=20)
+    parser.add_argument(
+        "--min-tickets", type=int, default=0,
+        help="minimum stock for newly seeded events in a load-test environment",
+    )
     args = parser.parse_args()
-    count = seed(args.catalog_url, args.inventory_url, args.test_event_id, args.test_tickets)
+    if args.min_tickets < 0:
+        parser.error("--min-tickets must be non-negative")
+    count = seed(
+        args.catalog_url, args.inventory_url, args.test_event_id, args.test_tickets,
+        min_tickets=args.min_tickets,
+    )
     print(f"Stock set for {count} events")
 
 
