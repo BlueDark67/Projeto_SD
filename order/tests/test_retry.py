@@ -1,3 +1,4 @@
+
 import unittest
 
 from resilience.circuit_breaker import (
@@ -94,6 +95,26 @@ class RetryTests(unittest.IsolatedAsyncioTestCase):
             calls += 1
             raise ConnectionError("Payment unavailable")
 
+        # As duas primeiras tentativas chegam a operacao.
+        # Depois da segunda falha, o circuito abre.
+        # O Retry preserva a excecao original.
+        with self.assertRaises(ConnectionError):
+            await retry_with_jitter(
+                operation,
+                breaker,
+                should_retry=lambda error: True,
+                max_attempts=5,
+                base_delay=0,
+            )
+
+        self.assertEqual(calls, 2)
+        self.assertEqual(
+            breaker.state,
+            CircuitState.OPEN,
+        )
+
+        # O circuito aberto rejeita imediatamente
+        # novos pedidos, sem executar a operacao.
         with self.assertRaises(CircuitOpenError):
             await retry_with_jitter(
                 operation,
@@ -104,7 +125,6 @@ class RetryTests(unittest.IsolatedAsyncioTestCase):
             )
 
         self.assertEqual(calls, 2)
-        self.assertEqual(breaker.state, CircuitState.OPEN)
 
     async def test_open_circuit_makes_no_calls(self):
         breaker = CircuitBreaker(

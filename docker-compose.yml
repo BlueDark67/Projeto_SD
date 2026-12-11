@@ -42,8 +42,11 @@ services:
       CATALOG_URL: http://catalog:8001
       ORDER_URL: http://order:8002
       REDIS_URL: redis://redis:6379/0
+
+      # RNF3: 5 pedidos por segundo por IP
       RATE_LIMIT_REQUESTS: "5"
-      RATE_LIMIT_WINDOW_SECONDS: "60"
+      RATE_LIMIT_WINDOW_SECONDS: "1"
+
       ORDER_TIMEOUT: "20.0"
     ports:
       - "8000:8000"
@@ -152,22 +155,30 @@ services:
       RABBITMQ_QUEUE: order_created
       RABBITMQ_EXCHANGE: orders.exchange
       RABBITMQ_ROUTING_KEY: order.created
+
       OUTBOX_POLL_INTERVAL: "10"
       OUTBOX_DISPATCH_TIMEOUT: "8"
-      MAX_TICKETS_PER_ORDER: ${MAX_TICKETS_PER_ORDER:-10}
+
+      # RF2: maximo de 4 bilhetes por encomenda
+      MAX_TICKETS_PER_ORDER: ${MAX_TICKETS_PER_ORDER:-4}
+
       ORDER_DATABASE_PATH: /var/lib/order/orders.db
 
+      # Payment
       PAYMENT_URL: http://payment:8004
       PAYMENT_TIMEOUT: "5.0"
       PAYMENT_MAX_ATTEMPTS: "3"
       PAYMENT_RETRY_BASE_DELAY: "0.2"
       PAYMENT_RETRY_MAX_DELAY: "2.0"
 
+      # Circuit Breaker
       CB_FAILURE_THRESHOLD: "3"
       CB_RECOVERY_TIMEOUT: "15"
-      # Must stay below PAYMENT_TIMEOUT, otherwise slow successes reset the
-      # failure count and a slow Payment never opens the circuit.
+
+      # Must stay below PAYMENT_TIMEOUT, otherwise
+      # slow successes reset the failure count.
       CB_LATENCY_THRESHOLD: "2"
+
     volumes:
       - order-data:/var/lib/order
     ports:

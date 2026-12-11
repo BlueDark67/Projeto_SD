@@ -1,0 +1,337 @@
+
+from unittest.mock import AsyncMock, patch
+
+import httpx
+import pytest
+import storage
+
+from fastapi.testclient import TestClient
+
+from main import app
+from models.order import OrderStatus
+from services.saga_storage import SagaState, get_saga
+
+
+@pytest.fixture
+def database(tmp_path, monkeypatch):
+    path = str(tmp_path / "orders.db")
+
+    monkeypatch.setattr(
+        storage,
+        "DATABASE_PATH",
+        path,
+    )
+
+    yield
+
+    keeper = storage._keeper_connections.pop(
+        path, None
+    )
+
+    if keeper is not None:
+        keeper.close()
+
+    storage._initialized_paths.discard(path)
+
+
+@pytest.fixture
+def client(database):
+    # Nao inicia workers em background.
+    return TestClient(app)
+
+
+@pytest.fixture
+def order_data():
+    return {
+        "event_id": 1,
+        "quantity": 2,
+        "email": "saga-endpoint@example.com",
+    }
+
+
+def inventory_response(code, body):
+    return httpx.Response(
+        status_code=code,
+        json=body,
+        request=httpx.Request(
+            "POST",
+            "http://inventory:8005/inventory/reserve",
+        ),
+    )
+
+
+def payment_response(code, body):
+    return httpx.Response(
+        status_code=code,
+        json=body,
+        request=httpx.Request(
+            "POST",
+            "http://payment:8004/payments",
+        ),
+    )
+
+
+def successful_reservation(order_id, event_id, quantity):
+    return inventory_response(
+        200,
+        {
+            "order_id": str(order_id),
+            "event_id": event_id,
+            "quantity": quantity,
+            "status": "RESERVED",
+        },
+    )
+
+
+def saved_order_and_saga():
+    orders = storage.get_all_orders()
+
+    assert len(orders) == 1
+
+    order = orders[0]
+    saga = get_saga(order.order_id)
+
+    assert saga is not None
+
+    return order, saga
+
+
+def test_endpoint_success(client, order_data):
+
+    async def reserve(order_id, event_id, quantity):
+        return successful_reservation(
+            order_id, event_id, quantity
+        )
+
+    payment = payment_response(
+        201,
+        {"status": "SUCCESS"},
+    )
+
+    with (
+        patch(
+            "services.saga_orchestrator.reserve_inventory",
+            new_callable=AsyncMock,
+            side_effect=reserve,
+        ) as inventory_mock,
+        patch(
+            "services.saga_orchestrator.process_payment",
+            new_callable=AsyncMock,
+            return_value=payment,
+        ) as payment_mock,
+        patch(
+            "main.publish_confirmed_order",
+            new_callable=AsyncMock,
+        ) as publish_mock,
+    ):
+        response = client.post(
+            "/orders",
+            json=order_data,
+        )
+
+    assert response.status_code == 201
+    assert response.json()["status"] == "CONFIRMED"
+
+    inventory_mock.assert_awaited_once()
+    payment_mock.assert_awaited_once()
+    publish_mock.assert_awaited_once()
+
+    order, saga = saved_order_and_saga()
+
+    assert order.status == OrderStatus.CONFIRMED
+    assert saga["state"] == SagaState.COMPLETED.value
+
+    events = storage.get_pending_outbox_events()
+
+    assert len(events) == 1
+    assert events[0]["event_type"] == "OrderCreated"
+
+
+def test_endpoint_insufficient_stock(client, order_data):
+
+    unavailable = inventory_response(
+        409,
+        {
+            "detail": {
+                "code": "INSUFFICIENT_STOCK",
+                "message": "Not enough tickets available",
+            }
+        },
+    )
+
+    with (
+        patch(
+            "services.saga_orchestrator.reserve_inventory",
+            new_callable=AsyncMock,
+            return_value=unavailable,
+        ) as inventory_mock,
+        patch(
+            "services.saga_orchestrator.process_payment",
+            new_callable=AsyncMock,
+        ) as payment_mock,
+    ):
+        response = client.post(
+            "/orders",
+            json=order_data,
+        )
+
+    assert response.status_code == 409
+    assert response.json()["status"] == "FAILED"
+
+    inventory_mock.assert_awaited_once()
+    payment_mock.assert_not_awaited()
+
+    order, saga = saved_order_and_saga()
+
+    assert order.status == OrderStatus.FAILED
+    assert saga["state"] == SagaState.ABORTED.value
+
+    assert storage.get_pending_outbox_events() == []
+
+
+def test_endpoint_inventory_timeout(client, order_data):
+
+    timeout = httpx.ReadTimeout(
+        "Inventory timeout",
+        request=httpx.Request(
+            "POST",
+            "http://inventory:8005/inventory/reserve",
+        ),
+    )
+
+    with (
+        patch(
+            "services.saga_orchestrator.reserve_inventory",
+            new_callable=AsyncMock,
+            side_effect=timeout,
+        ),
+        patch(
+            "services.saga_orchestrator.process_payment",
+            new_callable=AsyncMock,
+        ) as payment_mock,
+    ):
+        response = client.post(
+            "/orders",
+            json=order_data,
+        )
+
+    assert response.status_code == 503
+    assert response.json()["status"] == "PENDING"
+
+    payment_mock.assert_not_awaited()
+
+    order, saga = saved_order_and_saga()
+
+    assert order.status == OrderStatus.PENDING
+    assert saga["state"] == (
+        SagaState.RESERVATION_UNKNOWN.value
+    )
+
+
+def test_endpoint_payment_timeout(client, order_data):
+
+    async def reserve(order_id, event_id, quantity):
+        return successful_reservation(
+            order_id, event_id, quantity
+        )
+
+    timeout = httpx.ReadTimeout(
+        "Payment timeout",
+        request=httpx.Request(
+            "POST",
+            "http://payment:8004/payments",
+        ),
+    )
+
+    with (
+        patch(
+            "services.saga_orchestrator.reserve_inventory",
+            new_callable=AsyncMock,
+            side_effect=reserve,
+        ),
+        patch(
+            "services.saga_orchestrator.process_payment",
+            new_callable=AsyncMock,
+            side_effect=timeout,
+        ),
+        patch(
+            "services.saga_orchestrator.release_inventory",
+            new_callable=AsyncMock,
+        ) as release_mock,
+    ):
+        response = client.post(
+            "/orders",
+            json=order_data,
+        )
+
+    assert response.status_code == 503
+    assert response.json()["status"] == "PENDING"
+
+    release_mock.assert_not_awaited()
+
+    order, saga = saved_order_and_saga()
+
+    assert order.status == OrderStatus.PENDING
+    assert saga["state"] == SagaState.PAYMENT_UNKNOWN.value
+
+    assert storage.get_pending_outbox_events() == []
+
+
+def test_endpoint_payment_rejected(client, order_data):
+
+    async def reserve(order_id, event_id, quantity):
+        return successful_reservation(
+            order_id, event_id, quantity
+        )
+
+    async def release(order_id):
+        return httpx.Response(
+            200,
+            json={
+                "order_id": str(order_id),
+                "status": "RELEASED",
+            },
+            request=httpx.Request(
+                "POST",
+                "http://inventory:8005/inventory/release",
+            ),
+        )
+
+    rejected = payment_response(
+        422,
+        {"detail": "Payment rejected"},
+    )
+
+    with (
+        patch(
+            "services.saga_orchestrator.reserve_inventory",
+            new_callable=AsyncMock,
+            side_effect=reserve,
+        ),
+        patch(
+            "services.saga_orchestrator.process_payment",
+            new_callable=AsyncMock,
+            return_value=rejected,
+        ),
+        patch(
+            "services.saga_orchestrator.release_inventory",
+            new_callable=AsyncMock,
+            side_effect=release,
+        ) as release_mock,
+    ):
+        response = client.post(
+            "/orders",
+            json=order_data,
+        )
+
+    assert response.status_code == 502
+    assert response.json()["status"] == "FAILED"
+
+    release_mock.assert_awaited_once()
+
+    order, saga = saved_order_and_saga()
+
+    assert order.status == OrderStatus.FAILED
+    assert saga["state"] == SagaState.ABORTED.value
+
+    assert storage.get_pending_outbox_events() == []

@@ -1,78 +1,130 @@
 
+import asyncio
 import logging
 import os
 import sqlite3
 import time
 
-import asyncio
 from contextlib import asynccontextmanager
-
-from services.background_jobs import (
-    outbox_recovery_worker,
-)
-
 from datetime import datetime, timezone
 from decimal import Decimal
 from uuid import UUID, uuid4
 
-import httpx
-
 from fastapi import FastAPI, HTTPException, Request, status
 from fastapi.responses import JSONResponse, Response
+
 from prometheus_client import (
     CONTENT_TYPE_LATEST,
     generate_latest,
 )
 
-from clients.payment_service import (
-    TemporaryPaymentError,
-    process_payment,
-)
+from clients.payment_client import close_payment_client
+from messaging.publisher import close_publisher
+
 from models.order import (
     OrderCreate,
     OrderResponse,
     OrderStatus,
 )
+
 from monitoring.metrics import (
     order_request_duration_seconds,
     order_requests_total,
     orders_initiated_total,
 )
-from clients.payment_client import close_payment_client
-from messaging.publisher import close_publisher
-from resilience.circuit_breaker import CircuitOpenError
+
+from services.background_jobs import (
+    outbox_recovery_worker,
+)
+
 from services.outbox_dispatcher import (
     dispatch_pending_outbox_events,
 )
+
+from services.saga_orchestrator import (
+    InventoryCompensationPending,
+    InventoryConflictError,
+    InventoryReservationUnknown,
+    InventoryStockError,
+    PaymentRejected,
+    PaymentResultUnknown,
+    process_payment_for_saga,
+    reserve_for_saga,
+)
+
+from services.saga_recovery import (
+    saga_compensation_recovery_worker,
+)
+
+from services.saga_storage import (
+    create_order_with_saga,
+)
+
 from storage import (
-    confirm_order_with_outbox,
     get_order as load_order,
     get_pending_outbox_events,
-    save_order,
 )
+
+
+logger = logging.getLogger(__name__)
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
+    """
+    Gere as tarefas automaticas do Order.
 
-    recovery_task = asyncio.create_task(
-        outbox_recovery_worker()
+    Workers:
+      - Outbox: publica eventos pendentes.
+      - Saga: recupera compensacoes pendentes.
+    """
+
+    outbox_task = asyncio.create_task(
+        outbox_recovery_worker(),
+        name="outbox_recovery_worker",
     )
+
+    saga_task = asyncio.create_task(
+        saga_compensation_recovery_worker(),
+        name="saga_compensation_recovery_worker",
+    )
+
+    logger.info("Order background workers started")
 
     try:
         yield
 
     finally:
-        recovery_task.cancel()
+        outbox_task.cancel()
+        saga_task.cancel()
 
-        try:
-            await recovery_task
+        results = await asyncio.gather(
+            outbox_task,
+            saga_task,
+            return_exceptions=True,
+        )
 
-        except asyncio.CancelledError:
-            pass
+        for worker_name, result in zip(
+            (
+                "outbox_recovery_worker",
+                "saga_compensation_recovery_worker",
+            ),
+            results,
+        ):
+            if isinstance(result, asyncio.CancelledError):
+                continue
+
+            if isinstance(result, BaseException):
+                logger.error(
+                    "Background worker %s failed: %r",
+                    worker_name,
+                    result,
+                )
 
         await close_publisher()
         await close_payment_client()
+
+        logger.info("Order background workers stopped")
 
 
 app = FastAPI(
@@ -80,10 +132,9 @@ app = FastAPI(
     lifespan=lifespan,
 )
 
-logger = logging.getLogger(__name__)
 
 MAX_TICKETS_PER_ORDER = int(
-    os.getenv("MAX_TICKETS_PER_ORDER", "10")
+    os.getenv("MAX_TICKETS_PER_ORDER", "4")
 )
 
 TICKET_PRICE_EUR = Decimal(
@@ -91,71 +142,46 @@ TICKET_PRICE_EUR = Decimal(
 )
 
 
-def persist_order(order: OrderResponse) -> None:
-
-    try:
-        save_order(order)
-
-    except (OSError, sqlite3.Error) as error:
-        logger.exception("Failed to persist order")
-
-        raise HTTPException(
-            status_code=503,
-            detail="Order storage unavailable",
-        ) from error
-
-
-def update_order_status(
-    order: OrderResponse,
-    new_status: OrderStatus,
-) -> None:
-
-    order.status = new_status
-    persist_order(order)
-
-
 def count_order(order: OrderResponse) -> None:
+    """
+    Regista o estado da encomenda na metrica.
+    """
 
     orders_initiated_total.labels(
         status=order.status.value,
     ).inc()
 
 
-def confirm_paid_order(
+def error_response(
+    status_code: int,
+    message: str,
     order: OrderResponse,
-) -> None:
+) -> JSONResponse:
     """
-    Guarda CONFIRMED e OrderCreated
-    numa única transação SQLite.
+    Resposta de erro que permite ao cliente
+    consultar posteriormente a encomenda.
     """
 
-    try:
-        confirm_order_with_outbox(order)
-
-    except (OSError, sqlite3.Error, ValueError) as error:
-
-        logger.exception(
-            "Failed to confirm paid order %s",
-            order.order_id,
-        )
-
-        raise HTTPException(
-            status_code=503,
-            detail=(
-                "Payment confirmed but "
-                "order persistence failed"
-            ),
-        ) from error
+    return JSONResponse(
+        status_code=status_code,
+        content={
+            "error": message,
+            "order_id": str(order.order_id),
+            "status": order.status.value,
+        },
+    )
 
 
 async def publish_confirmed_order(
     order: OrderResponse,
 ) -> None:
     """
-    Tenta publicar os eventos pendentes.
+    Tenta publicar OrderCreated atraves do Outbox.
 
-    Se o evento desta compra continuar
-    pendente, devolve HTTP 503.
+    A encomenda ja esta confirmada em SQLite.
+
+    Se a publicacao falhar, o evento continua
+    pendente para o worker do Outbox.
     """
 
     try:
@@ -164,17 +190,16 @@ async def publish_confirmed_order(
         pending_events = get_pending_outbox_events()
 
     except (OSError, sqlite3.Error) as error:
-
         logger.exception(
-            "Failed to access outbox for order %s",
+            "Outbox unavailable for order %s",
             order.order_id,
         )
 
         raise HTTPException(
             status_code=503,
             detail=(
-                "Payment confirmed but "
-                "message publication failed"
+                "Order confirmed but message "
+                "publication is pending"
             ),
         ) from error
 
@@ -185,24 +210,22 @@ async def publish_confirmed_order(
     )
 
     if event_pending:
-
         logger.warning(
-            "OrderCreated remains pending for %s",
+            "OrderCreated still pending for %s",
             order.order_id,
         )
 
         raise HTTPException(
             status_code=503,
             detail=(
-                "Payment confirmed but "
-                "message publication failed"
+                "Order confirmed but message "
+                "publication is pending"
             ),
         )
 
 
 @app.get("/")
 def home():
-
     return {
         "message": "TicketMEI Order Service is running"
     }
@@ -214,9 +237,23 @@ def home():
     status_code=status.HTTP_201_CREATED,
 )
 async def create_order(order: OrderCreate):
+    """
+    Cria uma encomenda utilizando Saga Orchestration.
+
+    1. Criar Order + Saga atomicamente.
+    2. Reservar bilhetes.
+    3. Executar pagamento.
+    4. Confirmar Order + Saga + Outbox.
+    5. Publicar OrderCreated.
+
+    Falhas definitivas:
+      - Finalizar ou compensar.
+
+    Resultados incertos:
+      - Manter PENDING para reconciliacao.
+    """
 
     if order.quantity > MAX_TICKETS_PER_ORDER:
-
         raise HTTPException(
             status_code=422,
             detail=(
@@ -236,116 +273,166 @@ async def create_order(order: OrderCreate):
         status=OrderStatus.PENDING,
     )
 
-    # Guardar a compra antes do pagamento.
-    persist_order(new_order)
+    # ----------------------------------
+    # ETAPA 1: ORDER + SAGA
+    # ----------------------------------
 
     try:
-        payment_response = await process_payment(
-            order_id=new_order.order_id,
-            amount=new_order.total_amount,
+        create_order_with_saga(new_order)
+
+    except (OSError, sqlite3.Error, ValueError) as error:
+        logger.exception(
+            "Failed to create Order and Saga"
         )
 
-    except CircuitOpenError:
+        raise HTTPException(
+            status_code=503,
+            detail="Order storage unavailable",
+        ) from error
 
-        logger.warning(
-            "Circuit Breaker OPEN for order %s",
+    # ----------------------------------
+    # ETAPA 2: INVENTORY RESERVE
+    # ----------------------------------
+
+    try:
+        await reserve_for_saga(new_order)
+
+    except InventoryStockError:
+        logger.info(
+            "Insufficient inventory for order %s",
             new_order.order_id,
-        )
-
-        update_order_status(
-            new_order,
-            OrderStatus.FAILED,
         )
 
         count_order(new_order)
 
-        return JSONResponse(
-            status_code=503,
-            content={
-                "error": (
-                    "Payment system unavailable, "
-                    "try again later"
-                )
-            },
+        return error_response(
+            409,
+            "Insufficient stock",
+            new_order,
         )
 
-    except (
-        TemporaryPaymentError,
-        httpx.RequestError,
-        TimeoutError,
-    ):
+    except InventoryConflictError as error:
+        logger.warning(
+            "Inventory conflict for order %s: %s",
+            new_order.order_id,
+            error,
+        )
 
-        logger.exception(
+        count_order(new_order)
+
+        # EVENT_NOT_FOUND termina definitivamente
+        # a encomenda no orquestrador.
+        if str(error) == "Event not found in Inventory":
+            return error_response(
+                404,
+                "Event not found",
+                new_order,
+            )
+
+        # Um conflito de ID pode necessitar
+        # de reconciliacao antes de abortar.
+        return error_response(
+            503,
+            "Inventory reservation requires reconciliation",
+            new_order,
+        )
+
+    except InventoryReservationUnknown:
+        logger.warning(
+            "Inventory reservation result unknown for %s",
+            new_order.order_id,
+        )
+
+        count_order(new_order)
+
+        return error_response(
+            503,
+            "Inventory reservation result unknown",
+            new_order,
+        )
+
+    # ----------------------------------
+    # ETAPA 3: PAYMENT
+    # ----------------------------------
+
+    try:
+        await process_payment_for_saga(new_order)
+
+    except PaymentResultUnknown:
+        logger.warning(
             "Payment result unknown for order %s",
             new_order.order_id,
         )
 
-        # O pagamento pode ter sido aprovado.
-        # Mantém PENDING para reconciliação.
+        # Nao cancelar nem libertar bilhetes:
+        # o pagamento pode ter sido aprovado.
         count_order(new_order)
 
-        return JSONResponse(
-            status_code=503,
-            content={
-                "error": "Payment result unknown",
-                "order_id": str(new_order.order_id),
-                "status": OrderStatus.PENDING.value,
-            },
-        )
-
-    if payment_response.status_code not in (200, 201):
-
-        logger.warning(
-            "Payment rejected order %s: HTTP %s",
-            new_order.order_id,
-            payment_response.status_code,
-        )
-
-        if payment_response.status_code == 409:
-
-            count_order(new_order)
-
-            return JSONResponse(
-                status_code=409,
-                content={
-                    "error": "Payment conflict",
-                    "order_id": str(new_order.order_id),
-                    "status": OrderStatus.PENDING.value,
-                },
-            )
-
-        update_order_status(
+        return error_response(
+            503,
+            "Payment result unknown",
             new_order,
-            OrderStatus.FAILED,
+        )
+
+    except InventoryCompensationPending:
+        logger.warning(
+            "Compensation pending for order %s",
+            new_order.order_id,
         )
 
         count_order(new_order)
 
-        raise HTTPException(
-            status_code=502,
-            detail="Payment was not approved",
+        return error_response(
+            503,
+            "Inventory compensation pending",
+            new_order,
         )
 
-    # O Payment confirmou SUCCESS.
-    # CONFIRMED + evento são guardados
-    # atomicamente na base de dados.
-    try:
-        confirm_paid_order(new_order)
+    except PaymentRejected:
+        logger.info(
+            "Payment rejected for order %s",
+            new_order.order_id,
+        )
 
-    except HTTPException:
+        # A compensacao ja foi confirmada.
         count_order(new_order)
-        raise
 
-    # A publicação é feita através do outbox.
-    # Se falhar, o evento permanece pendente.
+        return error_response(
+            502,
+            "Payment rejected",
+            new_order,
+        )
+
+    # ----------------------------------
+    # ETAPA 4: OUTBOX
+    # ----------------------------------
+
+    # Neste ponto, process_payment_for_saga
+    # ja confirmou atomicamente:
+    #
+    #   Order = CONFIRMED
+    #   Saga = COMPLETED
+    #   Outbox = OrderCreated pendente
+
     try:
         await publish_confirmed_order(new_order)
 
     except HTTPException:
+        # A encomenda permanece CONFIRMED.
+        # O worker do Outbox pode publicar depois.
         count_order(new_order)
         raise
 
+    # ----------------------------------
+    # ETAPA 5: RESULTADO FINAL
+    # ----------------------------------
+
     count_order(new_order)
+
+    logger.info(
+        "Order %s successfully confirmed",
+        new_order.order_id,
+    )
 
     return new_order
 
@@ -355,12 +442,14 @@ async def create_order(order: OrderCreate):
     response_model=OrderResponse,
 )
 def get_order(order_id: UUID):
+    """
+    Consulta o estado persistido da encomenda.
+    """
 
     try:
         order = load_order(order_id)
 
     except (OSError, sqlite3.Error) as error:
-
         logger.exception(
             "Failed to read order from storage"
         )
@@ -371,7 +460,6 @@ def get_order(order_id: UUID):
         ) from error
 
     if order is None:
-
         raise HTTPException(
             status_code=404,
             detail="Order not found",
@@ -382,7 +470,6 @@ def get_order(order_id: UUID):
 
 @app.get("/metrics")
 def metrics():
-
     return Response(
         content=generate_latest(),
         media_type=CONTENT_TYPE_LATEST,
@@ -394,15 +481,12 @@ async def collect_http_metrics(
     request: Request,
     call_next,
 ):
-
     start_time = time.perf_counter()
     http_status = 500
 
     try:
         response = await call_next(request)
-
         http_status = response.status_code
-
         return response
 
     finally:

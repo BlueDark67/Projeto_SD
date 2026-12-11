@@ -1,15 +1,21 @@
 
 import unittest
+
 from decimal import Decimal
 from unittest.mock import AsyncMock, patch
 from uuid import uuid4
 
 import httpx
 
-from clients.payment_service import process_payment
+from clients.payment_service import (
+    TemporaryPaymentError,
+    process_payment,
+)
+
 from resilience.circuit_breaker import (
     CircuitBreaker,
     CircuitOpenError,
+    CircuitState,
 )
 
 
@@ -61,8 +67,15 @@ class PaymentServiceTests(unittest.IsolatedAsyncioTestCase):
                 self.amount,
             )
 
-        self.assertEqual(response.status_code, 201)
-        self.assertEqual(mock_payment.await_count, 1)
+        self.assertEqual(
+            response.status_code,
+            201,
+        )
+
+        self.assertEqual(
+            mock_payment.await_count,
+            1,
+        )
 
     async def test_retry_after_http_500(self):
         with patch(
@@ -80,8 +93,15 @@ class PaymentServiceTests(unittest.IsolatedAsyncioTestCase):
                 self.amount,
             )
 
-        self.assertEqual(response.status_code, 201)
-        self.assertEqual(mock_payment.await_count, 2)
+        self.assertEqual(
+            response.status_code,
+            201,
+        )
+
+        self.assertEqual(
+            mock_payment.await_count,
+            2,
+        )
 
     async def test_http_409_is_not_retried(self):
         with patch(
@@ -98,8 +118,15 @@ class PaymentServiceTests(unittest.IsolatedAsyncioTestCase):
                 self.amount,
             )
 
-        self.assertEqual(response.status_code, 409)
-        self.assertEqual(mock_payment.await_count, 1)
+        self.assertEqual(
+            response.status_code,
+            409,
+        )
+
+        self.assertEqual(
+            mock_payment.await_count,
+            1,
+        )
 
     async def test_http_422_is_not_retried(self):
         with patch(
@@ -116,8 +143,15 @@ class PaymentServiceTests(unittest.IsolatedAsyncioTestCase):
                 self.amount,
             )
 
-        self.assertEqual(response.status_code, 422)
-        self.assertEqual(mock_payment.await_count, 1)
+        self.assertEqual(
+            response.status_code,
+            422,
+        )
+
+        self.assertEqual(
+            mock_payment.await_count,
+            1,
+        )
 
     async def test_circuit_open_blocks_calls(self):
         self.breaker.failure_threshold = 1
@@ -132,13 +166,48 @@ class PaymentServiceTests(unittest.IsolatedAsyncioTestCase):
                 "FAILED",
             )
 
-            with self.assertRaises(CircuitOpenError):
+            # Primeira chamada:
+            # O Payment devolve HTTP 500.
+            # O Circuit Breaker abre, mas o Retry
+            # preserva a excecao original.
+            with self.assertRaises(
+                TemporaryPaymentError
+            ):
                 await process_payment(
                     self.order_id,
                     self.amount,
                 )
 
-            self.assertEqual(mock_payment.await_count, 1)
+            # Confirmar que o circuito abriu.
+            self.assertEqual(
+                self.breaker.state,
+                CircuitState.OPEN,
+            )
+
+            # O Payment foi contactado uma vez.
+            self.assertEqual(
+                mock_payment.await_count,
+                1,
+            )
+
+            # Segunda chamada:
+            # O circuito ja esta OPEN.
+            # O pedido e bloqueado antes de
+            # chegar ao Payment.
+            with self.assertRaises(
+                CircuitOpenError
+            ):
+                await process_payment(
+                    self.order_id,
+                    self.amount,
+                )
+
+            # Nao existem chamadas adicionais
+            # ao servico Payment.
+            self.assertEqual(
+                mock_payment.await_count,
+                1,
+            )
 
 
 if __name__ == "__main__":

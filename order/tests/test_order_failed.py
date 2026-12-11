@@ -3,27 +3,48 @@ from unittest.mock import AsyncMock, patch
 
 import httpx
 import pytest
+import storage
 
 from fastapi.testclient import TestClient
 
-import storage
-
 from main import app
 from models.order import OrderStatus
-from storage import get_all_orders, get_order
-
-
-client = TestClient(app)
+from services.saga_storage import (
+    SagaState,
+    get_saga,
+)
+from storage import (
+    get_all_orders,
+    get_pending_outbox_events,
+)
 
 
 def test_confirmed_order_when_rabbitmq_unavailable(
     tmp_path,
     monkeypatch,
 ):
+    """
+    Verifica que uma falha no RabbitMQ nao
+    reverte uma compra ja confirmada.
+
+    Fluxo:
+      1. Criar Order + Saga
+      2. Inventory confirma RESERVED
+      3. Payment confirma SUCCESS
+      4. Saga fica COMPLETED
+      5. RabbitMQ falha
+      6. Order permanece CONFIRMED
+      7. OrderCreated permanece no Outbox
+    """
+
+    database_path = str(
+        tmp_path / "orders.db"
+    )
+
     monkeypatch.setattr(
         storage,
         "DATABASE_PATH",
-        str(tmp_path / "orders.db"),
+        database_path,
     )
 
     existing_orders = {
@@ -37,6 +58,25 @@ def test_confirmed_order_when_rabbitmq_unavailable(
         "email": "teste@example.com",
     }
 
+    async def mock_reserve_inventory(
+        order_id,
+        event_id,
+        quantity,
+    ):
+        return httpx.Response(
+            status_code=200,
+            json={
+                "order_id": str(order_id),
+                "event_id": event_id,
+                "quantity": quantity,
+                "status": "RESERVED",
+            },
+            request=httpx.Request(
+                "POST",
+                "http://inventory:8005/inventory/reserve",
+            ),
+        )
+
     payment_response = httpx.Response(
         status_code=201,
         json={
@@ -48,51 +88,103 @@ def test_confirmed_order_when_rabbitmq_unavailable(
         ),
     )
 
-    with (
-        patch(
-            "main.process_payment",
-            new_callable=AsyncMock,
-        ) as mock_payment,
-        patch(
-            "services.outbox_dispatcher.publish_order_created",
-            new_callable=AsyncMock,
-        ) as mock_publish,
-    ):
-        mock_payment.return_value = payment_response
+    try:
+        with (
+            patch(
+                "services.saga_orchestrator.reserve_inventory",
+                new_callable=AsyncMock,
+                side_effect=mock_reserve_inventory,
+            ) as mock_inventory,
+            patch(
+                "services.saga_orchestrator.process_payment",
+                new_callable=AsyncMock,
+                return_value=payment_response,
+            ) as mock_payment,
+            patch(
+                "main.dispatch_pending_outbox_events",
+                new_callable=AsyncMock,
+                side_effect=OSError(
+                    "RabbitMQ unavailable"
+                ),
+            ) as mock_dispatch,
+        ):
 
-        mock_publish.side_effect = RuntimeError(
-            "RabbitMQ unavailable"
+            client = TestClient(app)
+
+            response = client.post(
+                "/orders",
+                json=order_data,
+            )
+
+        # A publicacao falhou, logo o endpoint
+        # devolve HTTP 503.
+        assert response.status_code == 503
+
+        assert (
+            "publication is pending"
+            in response.json()["detail"]
         )
 
-        response = client.post(
-            "/orders",
-            json=order_data,
+        # Inventory, Payment e Outbox foram
+        # chamados uma vez.
+        mock_inventory.assert_awaited_once()
+        mock_payment.assert_awaited_once()
+        mock_dispatch.assert_awaited_once()
+
+        # Encontrar a encomenda criada neste teste.
+        new_orders = [
+            order
+            for order in get_all_orders()
+            if order.order_id not in existing_orders
+        ]
+
+        assert len(new_orders) == 1
+
+        saved_order = new_orders[0]
+
+        # O pagamento foi confirmado:
+        # nao podemos reverter a encomenda.
+        assert saved_order.status == (
+            OrderStatus.CONFIRMED
         )
 
-    assert response.status_code == 503
+        # A Saga foi concluida.
+        saga = get_saga(
+            saved_order.order_id
+        )
 
-    new_orders = {
-        order.order_id: order
-        for order in get_all_orders()
-        if order.order_id not in existing_orders
-    }
+        assert saga is not None
 
-    assert len(new_orders) == 1
+        assert saga["state"] == (
+            SagaState.COMPLETED.value
+        )
 
-    order_id = next(iter(new_orders))
+        # OrderCreated continua persistido
+        # para publicacao posterior.
+        pending_events = get_pending_outbox_events()
 
-    persisted_order = get_order(order_id)
+        order_events = [
+            event
+            for event in pending_events
+            if (
+                event["order_id"]
+                == str(saved_order.order_id)
+                and event["event_type"]
+                == "OrderCreated"
+            )
+        ]
 
-    assert persisted_order is not None
+        assert len(order_events) == 1
 
-    # O pagamento foi aprovado.
-    # A compra não pode ser marcada como FAILED.
-    assert persisted_order.status == OrderStatus.CONFIRMED
+    finally:
+        keeper = storage._keeper_connections.pop(
+            database_path,
+            None,
+        )
 
-    assert response.json()["detail"] == (
-        "Payment confirmed but "
-        "message publication failed"
-    )
+        if keeper is not None:
+            keeper.close()
 
-    mock_payment.assert_awaited_once()
-    mock_publish.assert_awaited_once()
+        storage._initialized_paths.discard(
+            database_path
+        )

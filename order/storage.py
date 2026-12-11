@@ -32,6 +32,10 @@ def _initialize_schema(connection: sqlite3.Connection) -> None:
     # WAL e persistente no ficheiro; evita um fsync completo por commit.
     connection.execute("PRAGMA journal_mode = WAL")
 
+    # -----------------------------------------
+    # ORDERS
+    # -----------------------------------------
+
     connection.execute(
         """
         CREATE TABLE IF NOT EXISTS orders (
@@ -46,6 +50,10 @@ def _initialize_schema(connection: sqlite3.Connection) -> None:
         )
         """
     )
+
+    # -----------------------------------------
+    # TRANSACTIONAL OUTBOX
+    # -----------------------------------------
 
     connection.execute(
         """
@@ -74,6 +82,55 @@ def _initialize_schema(connection: sqlite3.Connection) -> None:
         """
     )
 
+    # -----------------------------------------
+    # SAGA TRANSACTIONS - PARTE II, FASE 2
+    # -----------------------------------------
+
+    # Guarda o progresso da Saga por encomenda.
+    #
+    # Cada order_id so pode ter uma Saga.
+    # Os estados permitem recuperar operacoes
+    # interrompidas por falhas ou reinicios.
+    connection.execute(
+        """
+        CREATE TABLE IF NOT EXISTS saga_transactions (
+            order_id TEXT PRIMARY KEY,
+
+            state TEXT NOT NULL CHECK (
+                state IN (
+                    'RESERVE_PENDING',
+                    'RESERVATION_UNKNOWN',
+                    'RESERVED',
+                    'PAYMENT_PENDING',
+                    'PAYMENT_UNKNOWN',
+                    'COMPENSATION_PENDING',
+                    'COMPLETED',
+                    'ABORTED'
+                )
+            ),
+
+            last_error TEXT,
+
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL,
+
+            FOREIGN KEY (order_id)
+                REFERENCES orders(order_id)
+                ON DELETE CASCADE
+        )
+        """
+    )
+
+    # Permite encontrar rapidamente Sagas
+    # que ainda precisam de ser processadas.
+    connection.execute(
+        """
+        CREATE INDEX IF NOT EXISTS idx_saga_active
+        ON saga_transactions(state, updated_at)
+        WHERE state NOT IN ('COMPLETED', 'ABORTED')
+        """
+    )
+
     connection.commit()
 
 
@@ -98,8 +155,9 @@ def _connect() -> sqlite3.Connection:
             "PRAGMA foreign_keys = ON"
         )
 
-        # Em WAL, NORMAL nao perde consistencia; so as
-        # ultimas transacoes se o sistema (nao o processo) falhar.
+        # Em WAL, NORMAL nao perde consistencia;
+        # apenas as ultimas transacoes podem perder-se
+        # em caso de falha do sistema operativo.
         connection.execute(
             "PRAGMA synchronous = NORMAL"
         )
@@ -120,6 +178,7 @@ def _connect() -> sqlite3.Connection:
                 keeper.execute(
                     "SELECT 1 FROM sqlite_master"
                 ).fetchall()
+
                 _keeper_connections[DATABASE_PATH] = keeper
 
         return connection
@@ -128,6 +187,11 @@ def _connect() -> sqlite3.Connection:
 
         connection.close()
         raise
+
+
+# -----------------------------------------
+# ORDER STORAGE
+# -----------------------------------------
 
 
 def save_order(
@@ -269,10 +333,10 @@ def confirm_order_with_outbox(
 ) -> None:
     """
     Confirma uma compra e regista o evento
-    OrderCreated numa única transação SQLite.
+    OrderCreated numa unica transacao SQLite.
 
-    Se alguma operação falhar, toda a
-    transação é revertida.
+    Se alguma operacao falhar, toda a
+    transacao e revertida.
     """
 
     now = datetime.now(
@@ -328,7 +392,7 @@ def confirm_order_with_outbox(
 def get_pending_outbox_events() -> list[dict]:
     """
     Devolve todos os eventos ainda
-    não publicados no RabbitMQ.
+    nao publicados no RabbitMQ.
     """
 
     with closing(_connect()) as connection:
@@ -357,7 +421,7 @@ def mark_outbox_event_published(
 ) -> None:
     """
     Marca um evento como publicado
-    após confirmação do RabbitMQ.
+    apos confirmacao do RabbitMQ.
     """
 
     now = datetime.now(
