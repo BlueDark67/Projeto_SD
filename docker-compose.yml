@@ -142,6 +142,7 @@ services:
 
   inventory:
     build: ./inventory
+    container_name: inventory
     volumes:
       - inventory-data:/var/lib/inventory
     networks:
