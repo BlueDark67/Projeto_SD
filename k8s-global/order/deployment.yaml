@@ -1,0 +1,122 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: order
+  namespace: grupo05
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: order
+  template:
+    metadata:
+      labels:
+        app: order
+    spec:
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+        fsGroup: 10001
+        fsGroupChangePolicy: OnRootMismatch
+      containers:
+        - name: order
+          image: ghcr.io/bluedark67/ticketmei-order:sha-4c013661d728e9e5b11931c0c9e98b41f2ba3932
+          imagePullPolicy: IfNotPresent
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+          ports:
+            - name: http
+              containerPort: 8002
+          env:
+            - name: RABBITMQ_HOST
+              value: rabbitmq.rabbitmq-system.svc.cluster.local
+            - name: RABBITMQ_USER
+              valueFrom:
+                secretKeyRef:
+                  name: grupo05-user-user-credentials
+                  key: username
+            - name: RABBITMQ_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: grupo05-user-user-credentials
+                  key: password
+            - name: RABBITMQ_URL
+              value: "amqp://$(RABBITMQ_USER):$(RABBITMQ_PASSWORD)@$(RABBITMQ_HOST):5672/%2Fgrupo05"
+            - name: RABBITMQ_QUEUE
+              value: "order_created"
+            - name: RABBITMQ_EXCHANGE
+              value: "orders.exchange"
+            - name: RABBITMQ_ROUTING_KEY
+              value: "order.created"
+            - name: OUTBOX_POLL_INTERVAL
+              value: "10"
+            - name: OUTBOX_DISPATCH_TIMEOUT
+              value: "8"
+            - name: MAX_TICKETS_PER_ORDER
+              value: "10"
+            - name: TICKET_PRICE_EUR
+              value: "10.00"
+            - name: ORDER_DATABASE_PATH
+              value: /var/lib/order/orders.db
+            - name: PAYMENT_URL
+              value: http://payment:8004
+            - name: INVENTORY_URL
+              value: http://inventory:8005
+            # Retry with jitter and circuit breaker limits (Order -> Payment).
+            - name: PAYMENT_TIMEOUT
+              value: "5.0"
+            - name: PAYMENT_MAX_ATTEMPTS
+              value: "3"
+            - name: PAYMENT_RETRY_BASE_DELAY
+              value: "0.2"
+            - name: PAYMENT_RETRY_MAX_DELAY
+              value: "2.0"
+            - name: CB_FAILURE_THRESHOLD
+              value: "3"
+            - name: CB_RECOVERY_TIMEOUT
+              value: "15"
+            # Must stay below PAYMENT_TIMEOUT (see docker-compose.yml).
+            - name: CB_LATENCY_THRESHOLD
+              value: "2"
+          resources:
+            requests:
+              cpu: 100m
+              memory: 128Mi
+            limits:
+              cpu: 500m
+              memory: 256Mi
+          volumeMounts:
+            - name: order-data
+              mountPath: /var/lib/order
+          startupProbe:
+            httpGet:
+              path: /metrics
+              port: http
+            periodSeconds: 2
+            timeoutSeconds: 2
+            failureThreshold: 30
+          readinessProbe:
+            httpGet:
+              path: /metrics
+              port: http
+            periodSeconds: 5
+            timeoutSeconds: 2
+          livenessProbe:
+            httpGet:
+              path: /metrics
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 2
+      volumes:
+        - name: order-data
+          persistentVolumeClaim:
+            claimName: order-data
