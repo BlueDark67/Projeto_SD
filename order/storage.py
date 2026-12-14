@@ -19,7 +19,11 @@ DATABASE_PATH = os.getenv(
 )
 
 
-# Bases de dados cujo esquema e journal WAL ja foram preparados neste processo.
+JOURNAL_MODE = os.getenv("SQLITE_JOURNAL_MODE", "WAL").upper()
+if JOURNAL_MODE not in {"WAL", "DELETE"}:
+    raise ValueError("SQLITE_JOURNAL_MODE must be DELETE or WAL")
+
+# Bases de dados cujo esquema ja foi preparado neste processo.
 _initialized_paths: set[str] = set()
 
 # Ligacao inativa mantida aberta por base de dados: sem ela, cada fecho da
@@ -29,8 +33,9 @@ _keeper_connections: dict[str, sqlite3.Connection] = {}
 
 def _initialize_schema(connection: sqlite3.Connection) -> None:
 
-    # WAL e persistente no ficheiro; evita um fsync completo por commit.
-    connection.execute("PRAGMA journal_mode = WAL")
+    mode = connection.execute(f"PRAGMA journal_mode={JOURNAL_MODE}").fetchone()[0]
+    if DATABASE_PATH != ":memory:" and mode.upper() != JOURNAL_MODE:
+        raise sqlite3.OperationalError(f"Could not enable {JOURNAL_MODE} journal")
 
     # -----------------------------------------
     # ORDERS
@@ -179,12 +184,8 @@ def _connect() -> sqlite3.Connection:
             "PRAGMA foreign_keys = ON"
         )
 
-        # Em WAL, NORMAL nao perde consistencia;
-        # apenas as ultimas transacoes podem perder-se
-        # em caso de falha do sistema operativo.
-        connection.execute(
-            "PRAGMA synchronous = NORMAL"
-        )
+        sync_mode = "FULL" if JOURNAL_MODE == "DELETE" else "NORMAL"
+        connection.execute(f"PRAGMA synchronous={sync_mode}")
 
         # ":memory:" e uma base nova a cada ligacao.
         if (
@@ -194,7 +195,7 @@ def _connect() -> sqlite3.Connection:
             _initialize_schema(connection)
             _initialized_paths.add(DATABASE_PATH)
 
-            if DATABASE_PATH != ":memory:":
+            if DATABASE_PATH != ":memory:" and JOURNAL_MODE == "WAL":
                 keeper = sqlite3.connect(
                     DATABASE_PATH,
                     check_same_thread=False,

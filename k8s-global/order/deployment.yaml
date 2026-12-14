@@ -37,6 +37,8 @@ spec:
             - name: http
               containerPort: 8002
           env:
+            - name: SQLITE_JOURNAL_MODE
+              value: DELETE
             - name: RABBITMQ_HOST
               value: rabbitmq.rabbitmq-system.svc.cluster.local
             - name: RABBITMQ_USER

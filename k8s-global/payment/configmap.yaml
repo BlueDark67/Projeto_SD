@@ -4,4 +4,5 @@ metadata:
   name: payment-config
   namespace: grupo05
 data:
+  SQLITE_JOURNAL_MODE: DELETE
   PAYMENT_DATABASE_PATH: /var/lib/payment/payments.db

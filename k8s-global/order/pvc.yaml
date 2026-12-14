@@ -4,8 +4,7 @@ metadata:
   name: order-data
   namespace: grupo05
 spec:
-  # Bind an approved, non-NFS PV or set the approved StorageClass before the first sync.
-  storageClassName: ""
+  storageClassName: nfs-csi
   accessModes:
     - ReadWriteOnce
   resources:

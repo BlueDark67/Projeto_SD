@@ -4,4 +4,5 @@ metadata:
   name: inventory-config
   namespace: grupo05
 data:
+  SQLITE_JOURNAL_MODE: DELETE
   INVENTORY_DATABASE_PATH: /var/lib/inventory/inventory.db

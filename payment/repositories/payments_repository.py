@@ -1,3 +1,4 @@
+import os
 import sqlite3
 from contextlib import contextmanager
 from pathlib import Path
@@ -15,6 +16,9 @@ class PaymentsRepository:
         if not str(database_path).strip() or str(database_path) == ":memory:":
             raise ValueError("Payment requires a persistent database file path")
         self.database_path = Path(database_path)
+        self.journal_mode = os.getenv("SQLITE_JOURNAL_MODE", "WAL").upper()
+        if self.journal_mode not in {"DELETE", "WAL"}:
+            raise ValueError("SQLITE_JOURNAL_MODE must be DELETE or WAL")
 
     @contextmanager
     def _connection(self):
@@ -22,8 +26,8 @@ class PaymentsRepository:
         try:
             connection.row_factory = sqlite3.Row
             connection.execute("PRAGMA foreign_keys=ON")
-            # WAL + NORMAL: um crash do SO pode perder as ultimas transacoes; o order_id garante idempotencia no retry.
-            connection.execute("PRAGMA synchronous=NORMAL")
+            sync_mode = "FULL" if self.journal_mode == "DELETE" else "NORMAL"
+            connection.execute(f"PRAGMA synchronous={sync_mode}")
             yield connection
         finally:
             connection.close()
@@ -41,9 +45,9 @@ class PaymentsRepository:
     def initialize(self) -> None:
         self.database_path.parent.mkdir(parents=True, exist_ok=True)
         with self._connection() as connection:
-            mode = connection.execute("PRAGMA journal_mode=WAL").fetchone()[0]
-            if mode.lower() != "wal":
-                raise sqlite3.OperationalError("Could not enable WAL for Payment")
+            mode = connection.execute(f"PRAGMA journal_mode={self.journal_mode}").fetchone()[0]
+            if mode.upper() != self.journal_mode:
+                raise sqlite3.OperationalError(f"Could not enable {self.journal_mode} journal")
             with self._transaction(connection):
                 connection.execute("""
                     CREATE TABLE IF NOT EXISTS payment_orders (
