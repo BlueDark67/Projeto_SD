@@ -701,6 +701,8 @@ As métricas `saga_transactions_initiated_total`, `saga_transactions_success_tot
 
 Em Compose e Kubernetes, as regras `saga:transactions_initiated:rate1m`, `saga:transactions_success:rate1m` e `saga:transactions_aborted:rate1m` calculam transações por segundo numa janela de um minuto. `saga:compensations_executed:rate1m` calcula a mesma taxa para tentativas de compensação por `outcome`.
 
+O dashboard **TicketMEI Saga e Inventory**, na pasta **Monitoring** do Grafana, mostra os totais no período selecionado, a percentagem de sucesso entre Sagas terminadas, as tentativas de compensação por resultado e o stock por evento. O painel de latência compara o p95 de Sagas bem-sucedidas e compensadas, da criação ao estado final, incluindo o tempo de recuperação.
+
 O CI publica a imagem `ticketmei-inventory` no GHCR com a etiqueta `sha-<Git SHA>` e atualiza `k8s/inventory/deployment.yaml`. O Argo CD sincroniza o manifesto em `main`. Para o primeiro arranque, o cluster precisa de acesso de leitura ao pacote GHCR e de armazenamento para o PVC de 1 Gi. Com o contexto global selecionado, verificar a imagem, o arranque e o volume:
 
 ```sh

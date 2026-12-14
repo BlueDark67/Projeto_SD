@@ -5,6 +5,7 @@ import time
 from uuid import UUID
 
 from monitoring.metrics import (
+    saga_duration_seconds,
     saga_transactions_initiated_total,
     saga_transactions_success_total,
     saga_transactions_aborted_total,
@@ -59,6 +60,11 @@ ALLOWED_TRANSITIONS = {
 
 def _now() -> str:
     return datetime.now(timezone.utc).isoformat()
+
+
+def _observe_saga_duration(outcome: str, created_at: str, finished_at: str) -> None:
+    elapsed = datetime.fromisoformat(finished_at) - datetime.fromisoformat(created_at)
+    saga_duration_seconds.labels(outcome=outcome).observe(max(0.0, elapsed.total_seconds()))
 
 
 def create_order_with_saga(
@@ -358,6 +364,7 @@ def complete_saga_with_outbox(
                             AND l.expires_at_ms > ?
                       )
                   )
+                RETURNING created_at
                 """,
                 (
                     SagaState.COMPLETED.value,
@@ -369,7 +376,8 @@ def complete_saga_with_outbox(
                 ),
             )
 
-            if saga_cursor.rowcount != 1:
+            saga = saga_cursor.fetchone()
+            if saga is None:
                 raise ValueError(
                     "Saga not found or not ready for completion"
                 )
@@ -414,6 +422,7 @@ def complete_saga_with_outbox(
 
     # Saga concluida com sucesso.
     saga_transactions_success_total.inc()
+    _observe_saga_duration("success", saga["created_at"], now)
 
 
 def abort_compensated_saga(
@@ -451,6 +460,7 @@ def abort_compensated_saga(
                             AND l.expires_at_ms > ?
                       )
                   )
+                RETURNING created_at
                 """,
                 (
                     SagaState.ABORTED.value,
@@ -462,7 +472,8 @@ def abort_compensated_saga(
                 ),
             )
 
-            if saga_cursor.rowcount != 1:
+            saga = saga_cursor.fetchone()
+            if saga is None:
                 raise ValueError(
                     "Saga is not waiting for compensation"
                 )
@@ -487,6 +498,7 @@ def abort_compensated_saga(
                 )
 
     saga_transactions_aborted_total.inc()
+    _observe_saga_duration("compensated", saga["created_at"], now)
 
 
 def abort_saga_without_reservation(
