@@ -10,4 +10,5 @@ spec:
     - ReadWriteOnce
   resources:
     requests:
+      # Shared by Inventory and Payment, each with its own subdirectory.
       storage: 256Mi

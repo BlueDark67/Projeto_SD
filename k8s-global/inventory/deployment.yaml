@@ -14,6 +14,7 @@ spec:
     metadata:
       labels:
         app: inventory
+        storage-group: inventory-payment
     spec:
       enableServiceLinks: false
       securityContext:
@@ -24,6 +25,50 @@ spec:
         runAsGroup: 10001
         fsGroup: 10001
         fsGroupChangePolicy: OnRootMismatch
+      # The shared ReadWriteOnce claim can be mounted by both pods on one node.
+      affinity:
+        podAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            - labelSelector:
+                matchLabels:
+                  storage-group: inventory-payment
+              topologyKey: kubernetes.io/hostname
+      initContainers:
+        - name: prepare-inventory-data
+          image: busybox:1.37.0
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+          command:
+            - sh
+            - -ec
+            - |
+              mkdir -p /data/inventory
+              # Preserve the old SQLite files when upgrading. Recreate stops
+              # the previous Inventory pod before this container starts.
+              for file in inventory.db inventory.db-wal inventory.db-shm inventory.db-journal; do
+                if [ -e "/data/$file" ] && [ -e "/data/inventory/$file" ]; then
+                  echo "Inventory database file exists in both locations: $file" >&2
+                  exit 1
+                fi
+              done
+              for file in inventory.db inventory.db-wal inventory.db-shm inventory.db-journal; do
+                if [ -e "/data/$file" ]; then
+                  mv "/data/$file" "/data/inventory/$file"
+                fi
+              done
+          resources:
+            requests:
+              cpu: 10m
+              memory: 16Mi
+            limits:
+              cpu: 50m
+              memory: 32Mi
+          volumeMounts:
+            - name: inventory-data
+              mountPath: /data
       containers:
         - name: inventory
           image: ghcr.io/bluedark67/ticketmei-inventory:sha-4c013661d728e9e5b11931c0c9e98b41f2ba3932
@@ -49,6 +94,7 @@ spec:
           volumeMounts:
             - name: inventory-data
               mountPath: /var/lib/inventory
+              subPath: inventory
           startupProbe:
             httpGet:
               path: /metrics

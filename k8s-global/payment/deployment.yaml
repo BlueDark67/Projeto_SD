@@ -14,6 +14,7 @@ spec:
     metadata:
       labels:
         app: payment
+        storage-group: inventory-payment
     spec:
       enableServiceLinks: false
       securityContext:
@@ -24,6 +25,33 @@ spec:
         runAsGroup: 10001
         fsGroup: 10001
         fsGroupChangePolicy: OnRootMismatch
+      # The shared ReadWriteOnce claim can be mounted by both pods on one node.
+      affinity:
+        podAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            - labelSelector:
+                matchLabels:
+                  storage-group: inventory-payment
+              topologyKey: kubernetes.io/hostname
+      initContainers:
+        - name: prepare-payment-data
+          image: busybox:1.37.0
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+          command: ["sh", "-ec", "mkdir -p /data/payment"]
+          resources:
+            requests:
+              cpu: 10m
+              memory: 16Mi
+            limits:
+              cpu: 50m
+              memory: 32Mi
+          volumeMounts:
+            - name: payment-data
+              mountPath: /data
       containers:
         - name: payment
           image: ghcr.io/bluedark67/ticketmei-payment:sha-412caa117cb62066564674b8baccd6e068bcbb36
@@ -49,6 +77,7 @@ spec:
           volumeMounts:
             - name: payment-data
               mountPath: /var/lib/payment
+              subPath: payment
           startupProbe:
             httpGet:
               path: /metrics
@@ -72,4 +101,4 @@ spec:
       volumes:
         - name: payment-data
           persistentVolumeClaim:
-            claimName: payment-data
+            claimName: inventory-data
