@@ -5,6 +5,11 @@ metadata:
   namespace: grupo05
 spec:
   replicas: 1
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 0
+      maxUnavailable: 1
   selector:
     matchLabels:
       app: notification
@@ -53,7 +58,7 @@ spec:
               cpu: 100m
               memory: 128Mi
             limits:
-              cpu: 500m
+              cpu: 100m
               memory: 256Mi
           startupProbe:
             httpGet:

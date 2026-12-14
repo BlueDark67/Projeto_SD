@@ -5,6 +5,11 @@ metadata:
   namespace: grupo05
 spec:
   replicas: 1
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxSurge: 0
+      maxUnavailable: 1
   selector:
     matchLabels:
       app: redis
@@ -42,7 +47,7 @@ spec:
               cpu: 50m
               memory: 64Mi
             limits:
-              cpu: 500m
+              cpu: 200m
               memory: 256Mi
           readinessProbe:
             exec:
@@ -77,7 +82,7 @@ spec:
               cpu: 20m
               memory: 32Mi
             limits:
-              cpu: 100m
+              cpu: 50m
               memory: 64Mi
           readinessProbe:
             httpGet:
