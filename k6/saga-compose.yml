@@ -1,0 +1,6 @@
+services:
+  order:
+    environment:
+      INVENTORY_TIMEOUT: "30"
+      PAYMENT_TIMEOUT: "30"
+      CB_LATENCY_THRESHOLD: "25"

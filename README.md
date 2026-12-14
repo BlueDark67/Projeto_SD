@@ -880,6 +880,21 @@ docker compose --profile testing run --rm k6 run -e SUITE=resilience -e RATE=10 
 
 O serviço `k6` do Compose usa `RATE=10` (ver a limitação medida abaixo).
 
+### Teste de carga k6 da Fase 2 (Saga)
+
+Executar numa stack de teste dedicada, sem compras concorrentes. O ensaio cria dois eventos de teste no Inventory e configura falhas no Payment.
+
+```sh
+docker compose -f docker-compose.yml -f k6/saga-compose.yml up -d --wait --build order
+docker compose -f docker-compose.yml -f k6/saga-compose.yml --profile testing run --rm --no-deps k6 run saga-test.js
+```
+
+O script cria um evento com 20 bilhetes e sincroniza 1 000 VUs no mesmo segundo. Cada VU compra um bilhete diretamente no Order. Passar pelo Gateway exercitaria o rate limiter por IP. Os limiares exigem 20 respostas confirmadas e 980 rejeitadas por falta de stock ou compensadas. O teste consulta o estado persistido de cada encomenda no Order e no Payment, confirma que os 20 pagamentos bem-sucedidos correspondem às encomendas confirmadas e verifica que o Inventory termina com `available_tickets=0`.
+
+O ficheiro `k6/saga-compose.yml` dá ao Order 30 segundos por chamada ao Inventory e ao Payment e alarga o limiar de latência do circuit breaker para 25 segundos durante este ensaio. Assim, a rajada mede a concorrência sobre o stock com margem para a fila de pedidos. O ensaio do circuit breaker usa a configuração normal do Compose.
+
+Depois da rajada, o script força três falhas de pagamento num segundo evento e verifica que cada compensação restitui o bilhete. Compara a duração média da Saga no histograma do Order e apresenta o p95 HTTP por resultado no resumo do k6. O restauro da configuração do Payment é feito no fim; o circuit breaker recupera de acordo com o seu timeout. Se o Order usar um timeout de recuperação diferente de 15 segundos, passar o mesmo valor ao k6 com `-e SAGA_CB_RECOVERY_SECONDS=<segundos>`.
+
 ### Teste de carga k6 da Parte II (circuit breaker)
 
 O cenário `cb_orders` de [k6/load-test.js](./k6/load-test.js) mantém `RATE` (por omissão 50) `POST /orders` por segundo diretamente no Order e degrada o Payment a meio do teste. Corre no CI com `SUITE=all` e `RATE=10`.
