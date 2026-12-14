@@ -701,6 +701,8 @@ As métricas `saga_transactions_initiated_total`, `saga_transactions_success_tot
 
 Em Compose e Kubernetes, as regras `saga:transactions_initiated:rate1m`, `saga:transactions_success:rate1m` e `saga:transactions_aborted:rate1m` calculam transações por segundo numa janela de um minuto. `saga:compensations_executed:rate1m` calcula a mesma taxa para tentativas de compensação por `outcome`.
 
+O dashboard **TicketMEI Saga e Inventory**, na pasta **Monitoring** do Grafana, mostra os totais no período selecionado, a percentagem de sucesso entre Sagas terminadas, as tentativas de compensação por resultado e o stock por evento. O painel de latência compara o p95 de Sagas bem-sucedidas e compensadas, da criação ao estado final, incluindo o tempo de recuperação.
+
 O CI publica a imagem `ticketmei-inventory` no GHCR com a etiqueta `sha-<Git SHA>` e atualiza `k8s/inventory/deployment.yaml`. O Argo CD sincroniza o manifesto em `main`. Para o primeiro arranque, o cluster precisa de acesso de leitura ao pacote GHCR e de armazenamento para o PVC de 1 Gi. Com o contexto global selecionado, verificar a imagem, o arranque e o volume:
 
 ```sh
@@ -877,6 +879,21 @@ docker compose --profile testing run --rm k6 run -e SUITE=resilience -e RATE=10 
 ```
 
 O serviço `k6` do Compose usa `RATE=10` (ver a limitação medida abaixo).
+
+### Teste de carga k6 da Fase 2 (Saga)
+
+Executar numa stack de teste dedicada, sem compras concorrentes. O ensaio cria dois eventos de teste no Inventory e configura falhas no Payment.
+
+```sh
+docker compose -f docker-compose.yml -f k6/saga-compose.yml up -d --wait --build order
+docker compose -f docker-compose.yml -f k6/saga-compose.yml --profile testing run --rm --no-deps k6 run saga-test.js
+```
+
+O script cria um evento com 20 bilhetes e sincroniza 1 000 VUs no mesmo segundo. Cada VU compra um bilhete diretamente no Order. Passar pelo Gateway exercitaria o rate limiter por IP. Os limiares exigem 20 respostas confirmadas e 980 rejeitadas por falta de stock ou compensadas. O teste consulta o estado persistido de cada encomenda no Order e no Payment, confirma que os 20 pagamentos bem-sucedidos correspondem às encomendas confirmadas e verifica que o Inventory termina com `available_tickets=0`.
+
+O ficheiro `k6/saga-compose.yml` dá ao Order 30 segundos por chamada ao Inventory e ao Payment e alarga o limiar de latência do circuit breaker para 25 segundos durante este ensaio. Assim, a rajada mede a concorrência sobre o stock com margem para a fila de pedidos. O ensaio do circuit breaker usa a configuração normal do Compose.
+
+Depois da rajada, o script força três falhas de pagamento num segundo evento e verifica que cada compensação restitui o bilhete. Compara a duração média da Saga no histograma do Order e apresenta o p95 HTTP por resultado no resumo do k6. O restauro da configuração do Payment é feito no fim; o circuit breaker recupera de acordo com o seu timeout. Se o Order usar um timeout de recuperação diferente de 15 segundos, passar o mesmo valor ao k6 com `-e SAGA_CB_RECOVERY_SECONDS=<segundos>`.
 
 ### Teste de carga k6 da Parte II (circuit breaker)
 

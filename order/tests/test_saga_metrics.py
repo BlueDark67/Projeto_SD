@@ -9,6 +9,7 @@ from unittest.mock import AsyncMock, patch
 from uuid import uuid4
 
 import httpx
+from prometheus_client import REGISTRY
 import storage
 
 from models.order import OrderResponse, OrderStatus
@@ -32,6 +33,11 @@ from services.saga_storage import (
 
 
 class SagaMetricsTests(unittest.IsolatedAsyncioTestCase):
+    def duration_count(self, outcome):
+        return REGISTRY.get_sample_value(
+            "saga_duration_seconds_count", {"outcome": outcome},
+        ) or 0
+
 
     def setUp(self):
         self.temp_dir = tempfile.TemporaryDirectory()
@@ -100,7 +106,9 @@ class SagaMetricsTests(unittest.IsolatedAsyncioTestCase):
             saga_transactions_success_total._value.get()
         )
 
+        durations_before = self.duration_count("success")
         complete_saga_with_outbox(self.order)
+        self.assertEqual(self.duration_count("success") - durations_before, 1)
 
         after = (
             saga_transactions_success_total._value.get()
@@ -114,6 +122,7 @@ class SagaMetricsTests(unittest.IsolatedAsyncioTestCase):
 
     def test_saga_aborted_metric(self):
         create_order_with_saga(self.order)
+        durations_before = self.duration_count("compensated")
 
         before = (
             saga_transactions_aborted_total._value.get()
@@ -130,9 +139,11 @@ class SagaMetricsTests(unittest.IsolatedAsyncioTestCase):
         )
 
         self.assertEqual(after - before, 1)
+        self.assertEqual(self.duration_count("compensated"), durations_before)
 
     async def test_compensation_failure_then_success(self):
         create_order_with_saga(self.order)
+        durations_before = self.duration_count("compensated")
 
         transition_saga(
             self.order.order_id,
@@ -192,8 +203,10 @@ class SagaMetricsTests(unittest.IsolatedAsyncioTestCase):
             ):
                 await compensate_saga(self.order)
 
+            self.assertEqual(self.duration_count("compensated"), durations_before)
             await compensate_saga(self.order)
 
+        self.assertEqual(self.duration_count("compensated") - durations_before, 1)
         self.assertEqual(release.await_count, 2)
 
         self.assertEqual(

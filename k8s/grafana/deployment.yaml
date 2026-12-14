@@ -91,6 +91,11 @@ spec:
                   items:
                     - key: rabbitmq-overview.json
                       path: rabbitmq-overview.json
+              - configMap:
+                  name: grafana-dashboard-saga-inventory
+                  items:
+                    - key: ticketmei-saga-inventory.json
+                      path: ticketmei-saga-inventory.json
         - name: data
           persistentVolumeClaim:
             claimName: grafana-data
