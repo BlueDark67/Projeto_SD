@@ -502,11 +502,11 @@ Corpo de `POST /orders`:
 A compra guardada tem `order_id`, `customer_id`, `event_id`, `quantity`, `email`, `created_at`, `total_amount` e `status` (`PENDING`, `CONFIRMED`, `CANCELLED` ou `FAILED`).
 
 - Pedidos inválidos ou acima de `MAX_TICKETS_PER_ORDER` bilhetes devolvem `422`.
-- A compra é gravada como `PENDING` antes do pagamento. `CONFIRMED` e o evento `OrderCreated` são gravados na mesma transação (outbox) e publicados em `orders.exchange`.
+- A compra é gravada como `PENDING` antes do pagamento. Após o pagamento, o Order grava `CONFIRMED` e o evento `OrderCreated` na mesma transação e devolve `201 Created` com o `order_id`.
 - Circuito OPEN: a reserva é libertada, a compra passa a `FAILED` e o serviço devolve `503` com `{"error": "Payment system unavailable, try again later"}`, sem chamar o Payment. Se o `release` falhar, a Saga fica em `COMPENSATION_PENDING` e o worker de recuperação repete-o.
 - Pagamento recusado (`422`) ou falha gravada pelo Payment (`500` com `status: FAILED`, depois da última tentativa): reserva libertada, compra `FAILED` e `502`. Resultado desconhecido (timeout, erro de rede ou erro de armazenamento do Payment): compra mantida `PENDING`, Saga em `PAYMENT_UNKNOWN` e `503` (`Payment result unknown`). Conflito de idempotência: `409`.
 - Recuperação (worker, a cada `SAGA_RECOVERY_INTERVAL_SECONDS`): depois de `SAGA_RESERVATION_RECOVERY_GRACE_SECONDS` sem progresso, uma Saga em `PAYMENT_UNKNOWN` (ou `PAYMENT_PENDING` após um reinício) é resolvida com `GET /payments/orders/{order_id}` do Payment, sem repetir o `POST /payments`: `SUCCESS` confirma a compra e publica `OrderCreated`; `FAILED` ou `NOT_FOUND` libertam a reserva e a compra passa a `FAILED`; `PROCESSING` ou erro mantêm o estado. Uma reserva em `RESERVATION_UNKNOWN` há mais de `SAGA_RESERVATION_GIVE_UP_SECONDS` é libertada (o `release` bloqueia um `reserve` atrasado) e a compra passa a `FAILED`.
-- Se o evento não puder ser publicado, o evento fica pendente no outbox, é reenviado pelo worker de recuperação e o pedido devolve `503`.
+- O worker do outbox publica `OrderCreated` em `orders.exchange` em segundo plano. Se o RabbitMQ estiver indisponível, o evento fica pendente e o worker volta a tentar sem repetir a reserva ou a cobrança. A compra continua confirmada.
 - Antes de reservar, o Order consulta `GET /events/{event_id}` no Catalog e calcula `total_amount = base_price × quantity` em euros. O Payment recebe o valor guardado na encomenda. Se o evento não existir (404), o Catalog estiver indisponível (503) ou o preço for inválido ou não positivo (502), a compra termina antes de iniciar a Saga.
 
 | Variável | Omissão | Descrição |

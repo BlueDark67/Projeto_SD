@@ -24,6 +24,7 @@ def database(tmp_path, monkeypatch):
     )
     monkeypatch.setattr(app, "state", State({
         "catalog": catalog,
+        "outbox_ready": asyncio.Event(),
         "reservation_slots": asyncio.Semaphore(16),
     }))
     path = str(tmp_path / "orders.db")
@@ -133,7 +134,6 @@ async def test_reservation_queue_precedes_saga_and_excludes_payment(
     with (
         patch("services.saga_orchestrator.reserve_inventory", reserve),
         patch("services.saga_orchestrator.process_payment", pay),
-        patch("main.publish_confirmed_order", new_callable=AsyncMock),
     ):
         requests = [
             asyncio.create_task(create_order(OrderCreate(**order_data)))
@@ -186,10 +186,6 @@ def test_endpoint_success(client, order_data, event_id, price, total):
             new_callable=AsyncMock,
             return_value=payment,
         ) as payment_mock,
-        patch(
-            "main.publish_confirmed_order",
-            new_callable=AsyncMock,
-        ) as publish_mock,
     ):
         response = client.post(
             "/orders",
@@ -200,7 +196,7 @@ def test_endpoint_success(client, order_data, event_id, price, total):
     assert response.json()["status"] == "CONFIRMED"
 
     inventory_mock.assert_awaited_once()
-    publish_mock.assert_awaited_once()
+    assert app.state.outbox_ready.is_set()
 
     order, saga = saved_order_and_saga()
     app.state.catalog.get.assert_awaited_once_with(f"/events/{event_id}")
