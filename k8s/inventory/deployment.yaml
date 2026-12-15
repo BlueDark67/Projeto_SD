@@ -28,7 +28,7 @@ spec:
         fsGroupChangePolicy: OnRootMismatch
       containers:
         - name: inventory
-          image: ghcr.io/bluedark67/ticketmei-inventory:sha-a7a520987333f17549f577455c198f6e6a4e2b43
+          image: ghcr.io/bluedark67/ticketmei-inventory:sha-a1af7f62066db5354c371d74268ac9065069a4e8
           imagePullPolicy: IfNotPresent
           ports:
             - name: http
