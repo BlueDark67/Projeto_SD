@@ -1,4 +1,8 @@
 services:
+  inventory:
+    environment:
+      CATALOG_URL: ""
+      INVENTORY_DATABASE_PATH: /tmp/saga.db
   order:
     volumes:
       - ./k6/saga_order.py:/app/saga_order.py:ro

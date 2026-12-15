@@ -9,7 +9,9 @@ from datetime import datetime, timezone
 from decimal import Decimal
 from uuid import UUID, uuid4
 
+import httpx
 from fastapi import FastAPI, HTTPException, Request, status
+from pydantic import BaseModel, Field
 from fastapi.responses import JSONResponse, Response
 
 from prometheus_client import (
@@ -82,6 +84,10 @@ async def lifespan(app: FastAPI):
       - Saga: recupera compensacoes pendentes.
     """
 
+    app.state.catalog = httpx.AsyncClient(
+        base_url=os.getenv("CATALOG_URL", "http://localhost:8001"),
+        timeout=5.0,
+    )
     outbox_task = asyncio.create_task(
         outbox_recovery_worker(),
         name="outbox_recovery_worker",
@@ -124,6 +130,7 @@ async def lifespan(app: FastAPI):
                     result,
                 )
 
+        await app.state.catalog.aclose()
         await close_publisher()
         await close_payment_client()
         await close_inventory_client()
@@ -149,9 +156,21 @@ MAX_TICKETS_PER_ORDER = int(
     os.getenv("MAX_TICKETS_PER_ORDER", "4")
 )
 
-TICKET_PRICE_EUR = Decimal(
-    os.getenv("TICKET_PRICE_EUR", "10.00")
-)
+class CatalogEvent(BaseModel):
+    base_price: Decimal = Field(gt=0, max_digits=10, decimal_places=2)
+
+
+async def get_ticket_price(event_id: int) -> Decimal:
+    try:
+        response = await app.state.catalog.get(f"/events/{event_id}")
+        if response.status_code == 404:
+            raise HTTPException(status_code=404, detail="Event not found")
+        response.raise_for_status()
+        return CatalogEvent.model_validate_json(response.content).base_price
+    except httpx.HTTPError as error:
+        raise HTTPException(status_code=503, detail="Catalog unavailable") from error
+    except ValueError as error:
+        raise HTTPException(status_code=502, detail="Invalid event price") from error
 
 
 def count_order(order: OrderResponse) -> None:
@@ -277,6 +296,7 @@ async def create_order(order: OrderCreate):
     # Manter o lease durante o pagamento sem ocupar uma vaga de reserva.
     async with AsyncExitStack() as leases:
         async with app.state.reservation_slots:
+            price = await get_ticket_price(order.event_id)
             new_order = OrderResponse(
                 order_id=uuid4(),
                 customer_id=order.customer_id or uuid4(),
@@ -284,7 +304,7 @@ async def create_order(order: OrderCreate):
                 quantity=order.quantity,
                 email=order.email,
                 created_at=datetime.now(timezone.utc),
-                total_amount=TICKET_PRICE_EUR * order.quantity,
+                total_amount=price * order.quantity,
                 status=OrderStatus.PENDING,
             )
 

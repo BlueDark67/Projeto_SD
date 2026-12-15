@@ -170,6 +170,7 @@ services:
       MAX_TICKETS_PER_ORDER: ${MAX_TICKETS_PER_ORDER:-4}
 
       ORDER_DATABASE_PATH: /var/lib/order/orders.db
+      CATALOG_URL: http://catalog:8001
       INVENTORY_URL: http://inventory:8005
 
       # Payment

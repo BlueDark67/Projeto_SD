@@ -1,4 +1,5 @@
 
+from decimal import Decimal
 from unittest.mock import AsyncMock, patch
 
 import httpx
@@ -90,6 +91,7 @@ def test_confirmed_order_when_rabbitmq_unavailable(
 
     try:
         with (
+            patch("main.get_ticket_price", return_value=Decimal("12.35")),
             patch(
                 "services.saga_orchestrator.reserve_inventory",
                 new_callable=AsyncMock,

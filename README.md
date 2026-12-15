@@ -507,14 +507,14 @@ A compra guardada tem `order_id`, `customer_id`, `event_id`, `quantity`, `email`
 - Pagamento recusado (`422`) ou falha gravada pelo Payment (`500` com `status: FAILED`, depois da última tentativa): reserva libertada, compra `FAILED` e `502`. Resultado desconhecido (timeout, erro de rede ou erro de armazenamento do Payment): compra mantida `PENDING`, Saga em `PAYMENT_UNKNOWN` e `503` (`Payment result unknown`). Conflito de idempotência: `409`.
 - Recuperação (worker, a cada `SAGA_RECOVERY_INTERVAL_SECONDS`): depois de `SAGA_RESERVATION_RECOVERY_GRACE_SECONDS` sem progresso, uma Saga em `PAYMENT_UNKNOWN` (ou `PAYMENT_PENDING` após um reinício) é resolvida com `GET /payments/orders/{order_id}` do Payment, sem repetir o `POST /payments`: `SUCCESS` confirma a compra e publica `OrderCreated`; `FAILED` ou `NOT_FOUND` libertam a reserva e a compra passa a `FAILED`; `PROCESSING` ou erro mantêm o estado. Uma reserva em `RESERVATION_UNKNOWN` há mais de `SAGA_RESERVATION_GIVE_UP_SECONDS` é libertada (o `release` bloqueia um `reserve` atrasado) e a compra passa a `FAILED`.
 - Se o evento não puder ser publicado, o evento fica pendente no outbox, é reenviado pelo worker de recuperação e o pedido devolve `503`.
-- O `total_amount` é calculado com o preço fixo `TICKET_PRICE_EUR`.
+- Antes de reservar, o Order consulta `GET /events/{event_id}` no Catalog e calcula `total_amount = base_price × quantity` em euros. O Payment recebe o valor guardado na encomenda. Se o evento não existir (404), o Catalog estiver indisponível (503) ou o preço for inválido ou não positivo (502), a compra termina antes de iniciar a Saga.
 
 | Variável | Omissão | Descrição |
 |---|---|---|
 | `RABBITMQ_URL` | `amqp://guest:guest@rabbitmq:5672/` | Ligação ao RabbitMQ |
 | `RABBITMQ_QUEUE` | `order_created` | Fila de publicação |
 | `MAX_TICKETS_PER_ORDER` | `10` | Máximo de bilhetes por compra |
-| `TICKET_PRICE_EUR` | `10.00` | Preço por bilhete |
+| `CATALOG_URL` | `http://localhost:8001` | URL do Catalog (`http://catalog:8001` em Compose e Kubernetes) |
 | `ORDER_DATABASE_PATH` | `data/orders.db` | Ficheiro SQLite (`/var/lib/order/orders.db` em Compose e Kubernetes) |
 | `PAYMENT_URL` | `http://payment:8004` | Endereço do Payment |
 | `PAYMENT_TIMEOUT` | `5.0` | Timeout (s) de cada chamada ao Payment |
@@ -880,7 +880,7 @@ O Order admite até 16 reservas em simultâneo por processo, configuráveis com 
 Executar numa stack de teste dedicada, sem outras compras. O ensaio cria um evento com 20 bilhetes e configura falhas no Payment.
 
 ```sh
-docker compose -f docker-compose.yml -f k6/saga-compose.yml up -d --wait --build order
+docker compose -f docker-compose.yml -f k6/saga-compose.yml up -d --wait --build --force-recreate inventory order
 docker compose -f docker-compose.yml -f k6/saga-compose.yml --profile testing run --rm --no-deps k6 run saga-test.js
 ```
 
@@ -890,7 +890,7 @@ Só neste ensaio, [saga_order.py](./k6/saga_order.py) mantém até 20 compras em
 
 O k6 exige 20 confirmações, 980 compensações e zero rejeições por falta de stock. Verifica cada encomenda e pagamento pelas APIs, o stock final de zero bilhetes e os contadores de libertações do Order. Compara a duração média das Sagas e o p95 HTTP por resultado. A latência HTTP inclui a espera em fila, maior para as confirmações por serem processadas no fim.
 
-Recriar o Order com `docker compose up -d --wait order` para voltar à configuração normal antes de executar outros ensaios.
+O ensaio usa o evento 1 do Catalog e verifica o seu preço no Order e no Payment. O Inventory usa uma base temporária no contentor para preservar o stock normal. Recriar os dois serviços com `docker compose up -d --wait inventory order` para voltar à configuração normal antes de executar outros ensaios.
 
 ### Teste de carga k6 da Parte II (circuit breaker)
 

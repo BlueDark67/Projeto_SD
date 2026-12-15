@@ -45,8 +45,8 @@ spec:
               value: "8"
             - name: MAX_TICKETS_PER_ORDER
               value: "10"
-            - name: TICKET_PRICE_EUR
-              value: "10.00"
+            - name: CATALOG_URL
+              value: http://catalog:8001
             - name: ORDER_DATABASE_PATH
               value: /var/lib/order/orders.db
             - name: PAYMENT_URL

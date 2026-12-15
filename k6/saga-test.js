@@ -4,6 +4,7 @@ import exec from 'k6/execution';
 import { Counter, Trend } from 'k6/metrics';
 
 const ORDER = __ENV.ORDER_URL || 'http://order:8002';
+const CATALOG = __ENV.CATALOG_URL || 'http://catalog:8001';
 const INVENTORY = __ENV.INVENTORY_URL || 'http://inventory:8005';
 const PAYMENT = __ENV.PAYMENT_URL || 'http://payment:8004';
 const VUS = 1000;
@@ -104,7 +105,7 @@ function checkoutOutcome(response, body) {
   return 'unexpected';
 }
 
-function persistedStateMatches(orderId, eventId, email, outcome) {
+function persistedStateMatches(orderId, eventId, email, outcome, price) {
   if (outcome !== 'success' && outcome !== 'compensated') return false;
   const [orderResponse, paymentResponse] = http.batch([
     ['GET', `${ORDER}/orders/${orderId}`, null, { timeout: '15s' }],
@@ -119,7 +120,7 @@ function persistedStateMatches(orderId, eventId, email, outcome) {
     order.status === orderStatus && paymentResponse.status === 200 &&
     payment.order_id === orderId && payment.status === paymentStatus[outcome] &&
     payment.payment?.order_id === orderId && payment.payment.status === payment.status &&
-    Number(payment.payment.amount) === Number(order.total_amount);
+    Number(payment.payment.amount) === price && Number(order.total_amount) === price;
 }
 
 function sagaDurations() {
@@ -152,7 +153,10 @@ function meanMilliseconds(before, after, expectedCount) {
 
 export function setup() {
   const before = sagaDurations();
-  const eventId = 100000000 + Date.now() % 1000000000;
+  const eventId = 1;
+  const event = http.get(`${CATALOG}/events/${eventId}`);
+  const price = Number(json(event).base_price);
+  requireCondition(event.status === 200 && price > 0, 'Missing Catalog price');
   createStock(eventId, TICKETS);
   const ready = http.post(
     `${ORDER}/test/burst?tickets=${TICKETS}&failures=${COMPENSATION_SAMPLES}`
@@ -162,10 +166,10 @@ export function setup() {
   // Align all VUs to an absolute second after their initialization.
   const startAt = Math.ceil((Date.now() + 15000) / 1000) * 1000;
   console.log(`Starting ${VUS} purchases for event ${eventId} at ${new Date(startAt).toISOString()}`);
-  return { eventId, startAt, before };
+  return { eventId, price, startAt, before };
 }
 
-export default function ({ eventId, startAt }) {
+export default function ({ eventId, price, startAt }) {
   const email = `saga-${eventId}-${exec.vu.idInTest}@ticketmei.pt`;
   while (Date.now() < startAt) {
     sleep(Math.max(0, startAt - Date.now()) / 1000);
@@ -186,7 +190,7 @@ export default function ({ eventId, startAt }) {
   // Give the burst time to drain before issuing the read-back traffic.
   const readAt = startAt + 30000 + (exec.vu.idInTest % 100) * 50;
   if (Date.now() < readAt) sleep(Math.max(0, readAt - Date.now()) / 1000);
-  const consistent = persistedStateMatches(body.order_id, eventId, email, outcome);
+  const consistent = persistedStateMatches(body.order_id, eventId, email, outcome, price);
   compensated.add(Number(consistent && outcome === 'compensated'));
   if (!check(consistent, { 'persisted Order and Payment match checkout': (ok) => ok },
     { stage: 'persisted_state' }) && exec.vu.idInTest <= 10) {
