@@ -71,7 +71,7 @@ spec:
               mountPath: /data
       containers:
         - name: inventory
-          image: ghcr.io/bluedark67/ticketmei-inventory:sha-8607f3b433b4bf00caba3e3081446c93cb5ef13b
+          image: ghcr.io/bluedark67/ticketmei-inventory:sha-a04ef811e482762f5ccc2943831e8080837112fa
           imagePullPolicy: IfNotPresent
           ports:
             - name: http
