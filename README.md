@@ -37,7 +37,7 @@ O [roteiro de participação no ensaio](docs/payment-load-test-validation.md) de
 
 A Pessoa 2 aplica e repõe a configuração, acompanha as métricas de Payment e valida pagamentos/Notification com evidência de Order. O contador inclui retries e diagnósticos diretos; os histogramas Payment e a latência de checkout medem camadas diferentes. Respostas de pedidos em curso podem chegar durante OPEN; a ausência de novas chamadas exige evidência do cliente Order. Métricas agregadas não comprovam sozinhas unicidade de cobrança ou causalidade de Notification.
 
-O cenário está implementado em [k6/load-test.js](./k6/load-test.js) (`SUITE=resilience`) e corre no CI; ver [como o correr e os resultados](#teste-de-carga-k6-da-parte-ii-circuit-breaker).
+O cenário está implementado em [k6/circuit-breaker.js](./k6/circuit-breaker.js) e corre na CI. Consultar [execução e resultados](#teste-de-carga-k6-da-parte-ii-circuit-breaker).
 
 ## Índice
 
@@ -412,7 +412,7 @@ O workflow [ci.yml](./.github/workflows/ci.yml) corre em cada `push`, `pull_requ
 
 | Job | Função |
 |---|---|
-| `compose-and-k6` | Valida o `docker-compose.yml`, constrói as imagens, inicia a stack e corre os testes k6 (Parte I e circuit breaker, cerca de 12 min) |
+| `compose-and-k6` | Valida o `docker-compose.yml`, constrói as imagens, inicia a stack e corre os testes k6 (Parte I, Circuit Breaker e Saga, cerca de 12 min) |
 | `detect-service-changes` | Identifica os serviços alterados (`api-gateway/`, `catalog/`, `order/`, `notification/`) |
 | `publish-service-images` | Constrói só as imagens alteradas e publica-as em `ghcr.io/<owner>/ticketmei-<serviço>:sha-<Git SHA>` |
 | `update-kubernetes-image-tags` | Atualiza a imagem nos Deployments correspondentes em `k8s/` e faz commit na branch |
@@ -639,9 +639,9 @@ O gestor pertence ao PaymentsService da aplicação: começa a zero, substitui u
 
 **error_rate e delay_seconds são aplicados às novas tentativas.** A tentativa nova obtém um snapshot depois de adquirir o lock e excluir sucesso anterior; mudanças posteriores não afetam essa tentativa. Pedidos ainda à espera usam a configuração vigente quando começarem. Recuperações de sucesso não consultam a configuração nem sorteiam novamente.
 
-Na taxa zero, a tentativa tem SUCCESS; na taxa um, FAILED, sem sorteio em ambos os casos. Entre zero e um, usa random.random da biblioteca padrão: falha se o valor sorteado for estritamente inferior a error_rate. É uma probabilidade independente por tentativa, não uma quota garantida numa amostra pequena. Não há seed fixa em produção; o construtor PaymentsService permite injetar random_source para testes determinísticos.
+Sem recusas configuradas e com taxa zero, a tentativa tem SUCCESS; na taxa um, FAILED, sem sorteio em ambos os casos. Entre zero e um, usa random.random da biblioteca padrão: falha se o valor sorteado for estritamente inferior a error_rate. É uma probabilidade independente por tentativa, não uma quota garantida numa amostra pequena. Não há seed fixa em produção; o construtor PaymentsService permite injetar random_source para testes determinísticos.
 
-Cada tentativa concluída recebe UUID e timestamp UTC próprios e só é devolvida após commit. FAILED devolve HTTP 500 com os cinco campos Payment diretamente, sem envelope detail. Erro de armazenamento devolve HTTP 500 com detail="Payment storage unavailable", sem apresentar uma tentativa como persistida. O OpenAPI documenta ambos os formatos.
+Cada tentativa concluída recebe UUID e timestamp UTC próprios e só é devolvida após commit. As falhas de error_rate devolvem HTTP 500. O parâmetro de consulta opcional `declines=N` configura N recusas definitivas com HTTP 422 e grava FAILED. Consultar o [contrato](docs/payment-api-contract.md). Erro de armazenamento devolve HTTP 500 com detail="Payment storage unavailable", sem apresentar uma tentativa como persistida. O OpenAPI documenta ambos os formatos.
 
 Repetir após FAILED permite outra tentativa, preservando o histórico e o montante associado. Depois de um SUCCESS, repetições devolvem sempre o original com 200, mesmo a 100% de erros. Alterar o montante após falha ou sucesso continua a devolver 409. Atrasos artificiais implementados na etapa 9, conforme descrito abaixo.
 
@@ -852,53 +852,101 @@ python -c "import json; d=json.load(open('grafana/provisioning/dashboards/rabbit
 
 ## Testes
 
-### Script k6 único
+### Testes individuais e suites k6
 
-Todos os testes de carga estão em [k6/load-test.js](./k6/load-test.js). A variável `SUITE` escolhe o que corre:
+Cada teste define a carga, as verificações e os limiares no respetivo ficheiro. [common.js](./k6/common.js) reúne os endereços e as funções partilhadas. Os testes individuais começam imediatamente.
+
+| Ficheiro | Teste |
+|---|---|
+| [events.js](./k6/events.js) | Consulta de eventos |
+| [orders.js](./k6/orders.js) | Criação e consulta de compras |
+| [rate-limit.js](./k6/rate-limit.js) | Limite de pedidos por IP |
+| [queue-burst.js](./k6/queue-burst.js) | Rajada de compras para a fila RabbitMQ |
+| [circuit-breaker.js](./k6/circuit-breaker.js) | Compras, injeção de falhas e recuperação do Payment |
+| [saga.js](./k6/saga.js) | 1 000 compras concorrentes com 20 bilhetes num ambiente de teste |
+
+Para executar um teste individual com a stack de teste do Compose pronta, indicar o ficheiro. No Kubernetes local, usar o nome sem a extensão. A [Saga](#teste-de-carga-k6-da-fase-2-saga) requer stock novo e ausência de outras compras.
+
+```powershell
+docker compose --profile testing run --rm k6 run rate-limit.js
+python k6/run-cluster.py --test rate-limit
+```
+
+[load-test.js](./k6/load-test.js) coordena os horários e as suites usadas pela CI. A variável `SUITE` escolhe o que corre.
 
 | `SUITE` | Cenários | Duração |
 |---|---|---|
-| `all` (omissão) | Parte I e, a seguir, circuit breaker | cerca de 12 min |
+| `all` (omissão) | Parte I, Saga e Circuit Breaker | cerca de 12 min |
 | `part1` | `events`, `orders`, `rate_limit`, `queue_burst` | cerca de 6 min 30 s |
 | `resilience` | `cb_orders` e `cb_chaos` (circuit breaker) | cerca de 5 min |
+| `saga` | `purchase_burst` (1 000 VUs, ambiente isolado) | cerca de 1 min |
 
-Com `SUITE=all`, o teste de resiliência só começa aos 400 s, depois dos cenários da Parte I: a degradação do Payment faria falhar as compras da Parte I se corressem ao mesmo tempo. Cada grupo tem os seus thresholds (`http_req_failed{suite:part1}` só conta a Parte I, porque o teste de resiliência produz `503` de propósito).
+Na suite `all`, o k6 verifica primeiro uma compra de referência, prepara o evento 100 e lança a Saga em paralelo com as consultas de eventos. Aos 215 s verifica as compensações e repõe o Payment. As compras da Parte I começam aos 270 s e o Circuit Breaker aos 400 s. A CI usa este mesmo perfil antes da publicação das imagens.
 
-```bash
-INVENTORY_MIN_TICKETS=20000 docker compose up -d --build --wait
-docker compose --profile testing run --rm k6                      # tudo, como no CI
-docker compose --profile testing run --rm k6 run -e SUITE=part1 load-test.js
-docker compose --profile testing run --rm k6 run -e SUITE=resilience -e FAULT_MODE=errors load-test.js
+### Execução no Compose e na CI
+
+Usar uma stack de teste com volumes novos e sem tráfego externo. O ensaio grava compras e configura falhas. Cada execução completa consome os 20 bilhetes do evento 100. Para repetir, utilizar um novo projeto Compose com as portas e nomes de contentores livres.
+
+```powershell
+$env:INVENTORY_MIN_TICKETS = "20000"
+docker compose up -d --build --wait
+docker compose --profile testing run --rm k6 run -e SUITE=all load-test.js
 ```
 
-Usar volumes de teste novos. O carregamento de stock só inicializa eventos que ainda não têm stock definido.
+Em Bash, definir `export INVENTORY_MIN_TICKETS=20000`. O Compose também aceita `docker compose --profile testing run --rm k6` para a suite completa.
+
+### Teste de carga no Kubernetes local
+
+O [Job](k6/job.yaml) executa a mesma imagem k6 e os mesmos ficheiros JavaScript no cluster local ou global. [run-cluster.py](k6/run-cluster.py) prepara a infraestrutura, monta os scripts num ConfigMap, acompanha o Job e propaga o código de saída. Requer Python 3, PyYAML e kubectl.
+
+```powershell
+python -m pip install PyYAML
+python k6/run-cluster.py --suite all
+python k6/run-cluster.py --suite saga
+python k6/run-cluster.py --context NOME_DO_CONTEXTO_GLOBAL --suite all
+```
+
+Cada comando cria uma stack temporária num namespace novo com as imagens de `k8s/`. O contexto predefinido é `docker-desktop`. No global é necessário ter autorização para criar e remover namespaces, capacidade para a stack e acesso às imagens. A execução é independente do namespace partilhado `grupo05`. Só as políticas temporárias permitem que o Job aceda a Payment e Inventory.
+
+Antes de a CI publicar as novas imagens do Order e Payment, usar no Docker Desktop as imagens construídas com o código atual.
+
+```powershell
+docker build -t ticketmei-verify-order:local order
+docker build -t ticketmei-verify-payment:local payment
+python k6/run-cluster.py --order-image ticketmei-verify-order:local --payment-image ticketmei-verify-payment:local
+```
+
+O ensaio usa bases de dados e filas próprias. Cada evento começa com pelo menos 20 000 bilhetes para evitar esgotar os eventos 1–20 durante a carga. Os dados e limites do Gateway da aplicação normal permanecem intactos. O script devolve o código de saída do k6 e remove o namespace temporário no fim, incluindo em caso de falha dos limiares.
+
+Para acompanhar as métricas, copiar o comando `kubectl ... port-forward svc/grafana 3300:3000` apresentado pelo script para outro terminal e abrir [Grafana do ensaio](http://localhost:3300) enquanto o teste decorre. O Prometheus temporário recolhe métricas dos serviços e da fila. As métricas de nós do cAdvisor exigem permissões de cluster e ficam fora deste ambiente.
+
+No período normal e após recuperação, o teste exige mais de 99% de confirmações. Na transição, durante a degradação e na margem de recuperação, aceita também os dois erros 503 previstos pelo Order para circuito aberto e resultado de pagamento incerto. Um 503 com outra mensagem continua a falhar em `orders_unexpected`. Os contadores `orders_insufficient_stock` e `orders_transport_failures` ajudam a distinguir falta de stock e falhas de transporte.
+
+**Validação no Docker Desktop em 15/12/2026.** A suite completa passou todos os limiares com o stock isolado e o Order limitado a 2 CPUs. Após separar o segundo de transição, a repetição de `--suite resilience` registou 13 551 verificações bem-sucedidas a 50 pedidos/s, zero iterações perdidas e zero respostas inesperadas. As 3 000 compras de referência e as 3 001 após recuperação foram confirmadas. Durante os 120 s de degradação, o p95 dos 5 749 fallbacks foi de 89,39 ms. Houve 254 resultados de pagamento incertos, três na transição e 251 na degradação.
 
 ### Teste de carga k6 da Fase 2 (Saga)
 
-O Order admite até 16 reservas em simultâneo por processo, configuráveis com `MAX_CONCURRENT_RESERVATIONS` (inteiro positivo). Os pedidos adicionais aguardam antes de criar a encomenda e adquirir o lease da Saga. Assim, a espera não consome o prazo do lease nem o timeout da chamada ao Inventory. A vaga fica livre após a reserva, mesmo que o pagamento demore. O tempo em fila conta para a latência HTTP do cliente.
+Com uma stack de teste nova, escolher um dos comandos equivalentes para executar apenas a Saga.
 
-Executar numa stack de teste dedicada, sem outras compras. O ensaio cria um evento com 20 bilhetes e configura falhas no Payment.
-
-```sh
-docker compose -f docker-compose.yml -f k6/saga-compose.yml up -d --wait --build --force-recreate inventory order
-docker compose -f docker-compose.yml -f k6/saga-compose.yml --profile testing run --rm --no-deps k6 run saga-test.js
+```powershell
+docker compose --profile testing run --rm k6 run -e SUITE=saga load-test.js
+python k6/run-cluster.py --suite saga
 ```
 
-Os 1 000 VUs enviam um pedido cada no mesmo segundo diretamente ao Order, evitando o limite por IP do Gateway. Cada pedido tenta comprar um bilhete para o mesmo evento.
+O [teste](./k6/saga.js) configura 20 bilhetes para o evento 100 e pede ao Payment 980 recusas definitivas através de `POST /payments/configure-faults?declines=980`. O teste usa uma réplica e um processo por serviço. Cada recusa é persistida com estado FAILED e devolve 422 ao Order. O Order executa a compensação e responde 502 ao cliente. O Circuit Breaker e os retries mantêm a configuração normal para falhas técnicas.
 
-Só neste ensaio, [saga_order.py](./k6/saga_order.py) mantém até 20 compras em processamento e põe as restantes em fila. O Payment começa com 100% de falhas. Cada compra reserva um bilhete, recebe uma falha de pagamento e liberta o bilhete para reutilização. Após terminarem as primeiras 980 compras, o teste repõe a taxa de falhas a zero e admite as últimas 20. O Compose usa uma tentativa de pagamento por compra e um limiar de 1 000 falhas para impedir que o circuito interrompa o ensaio.
+Os 1 000 VUs lançam uma compra cada no mesmo segundo diretamente ao Order. O Order admite até `MAX_CHECKOUTS_PER_EVENT` compras em curso por evento e processo (20 por omissão), mantendo a vaga até terminar o checkout. A limitação distribui a carga e permite reutilizar os bilhetes libertados. O Inventory garante a reserva atómica. O perfil é determinístico e mede a compensação sob falhas controladas.
 
-O k6 exige 20 confirmações, 980 compensações e zero rejeições por falta de stock. Verifica cada encomenda e pagamento pelas APIs, o stock final de zero bilhetes e os contadores de libertações do Order. Compara a duração média das Sagas e o p95 HTTP por resultado. A latência HTTP inclui a espera em fila, maior para as confirmações por serem processadas no fim.
-
-O ensaio usa o evento 1 do Catalog e verifica o seu preço no Order e no Payment. O Inventory usa uma base temporária no contentor para preservar o stock normal. Recriar os dois serviços com `docker compose up -d --wait inventory order` para voltar à configuração normal antes de executar outros ensaios.
+O k6 exige 20 confirmações, 980 compensações e zero rejeições por falta de stock. Verifica cada encomenda, preço e pagamento pelas APIs, o stock final e os contadores de libertações. Compara a duração média das Sagas e o p95 HTTP por resultado. A latência HTTP inclui a espera em fila.
 
 ### Teste de carga k6 da Parte II (circuit breaker)
 
-O cenário `cb_orders` de [k6/load-test.js](./k6/load-test.js) mantém `RATE` (por omissão 50) `POST /orders` por segundo diretamente no Order e degrada o Payment a meio do teste. O Compose e o CI usam a taxa definida no script e executam `SUITE=all`.
+O cenário `cb_orders` de [circuit-breaker.js](./k6/circuit-breaker.js) mantém `RATE` (por omissão 50) `POST /orders` por segundo diretamente no Order. O cenário `cb_chaos` degrada o Payment a meio do teste. O Compose e a CI usam a taxa definida no script e executam `SUITE=all`.
 
 | Fase | Duração | Payment |
 |---|---|---|
 | `baseline` | 60 s | Normal |
+| `transition` | 1 s | Carga contínua. Os pedidos lançados neste segundo podem chegar ao Payment depois de ativada a falha. |
 | `degraded` | 120 s | `FAULT_MODE=latency` (10 s de atraso, por omissão) ou `FAULT_MODE=errors` (80% de HTTP 500) |
 | `recovery` | 30 s | Reposto; margem para o circuito passar a HALF-OPEN e CLOSED |
 | `recovered` | 60 s | Normal |
@@ -917,7 +965,7 @@ docker compose --profile testing run --rm k6 run -e SUITE=resilience -e FAULT_MO
 
 Acompanhar as transições do circuito e a latência no dashboard **TicketMEI Metrics**. Os instantes da degradação e da reposição aparecem na saída do k6. As compras criadas ficam nos volumes; para um ensaio isolado, usar outro nome de projeto (`docker compose -p ticketmei-k6 ...`, removido no fim com `down -v`).
 
-Variáveis opcionais: `ORDER_URL`, `PAYMENT_URL`, `RATE`, `BASELINE_SECONDS`, `DEGRADED_SECONDS`, `RECOVERY_SECONDS` e `RECOVERED_SECONDS`. No Kubernetes, apontar `ORDER_URL` e `PAYMENT_URL` para port-forwards do Order e do Payment.
+Variáveis opcionais para execução direta do k6: `ORDER_URL`, `PAYMENT_URL`, `RATE`, `BASELINE_SECONDS`, `DEGRADED_SECONDS`, `RECOVERY_SECONDS` e `RECOVERED_SECONDS`. No Kubernetes local, usar o [ensaio isolado](#teste-de-carga-no-kubernetes-local) para evitar compras e falhas de pagamento no ambiente normal.
 
 **Resultado de 15/12/2026 em Compose local.** Com a reutilização das ligações HTTP entre Order e Inventory, o k6 passou todos os limiares do perfil `latency` a 50 pedidos/s. Em 270 s, o cenário `cb_orders` enviou 13 501 pedidos, sem iterações perdidas nem respostas inesperadas.
 
@@ -932,7 +980,7 @@ O Prometheus registou o circuito aberto aos 69 s, nove segundos após a injeçã
 
 ### Testes de carga (k6)
 
-Os cenários da **Parte I** estão em [k6/load-test.js](./k6/load-test.js), no mesmo script do ensaio de resiliência, e correm no CI.
+Os quatro cenários da **Parte I** correm em sequência na CI através de [load-test.js](./k6/load-test.js).
 
 Para executar só os cenários da Parte I com a stack Compose iniciada:
 
@@ -962,13 +1010,13 @@ kubectl port-forward --address 0.0.0.0 -n ticketmei svc/order 8002:8002
 PowerShell:
 
 ```powershell
-Get-Content k6/load-test.js | docker run --rm -i -e SUITE=part1 -e BASE_URL=http://host.docker.internal:30080 -e ORDER_URL=http://host.docker.internal:8002 grafana/k6:0.54.0 run -
+docker run --rm -v "${PWD}/k6:/scripts:ro" -e SUITE=part1 -e BASE_URL=http://host.docker.internal:30080 -e ORDER_URL=http://host.docker.internal:8002 grafana/k6:0.54.0 run /scripts/load-test.js
 ```
 
 Bash:
 
 ```bash
-docker run --rm -i -e SUITE=part1 -e BASE_URL=http://host.docker.internal:30080 -e ORDER_URL=http://host.docker.internal:8002 grafana/k6:0.54.0 run - < k6/load-test.js
+docker run --rm -v "$PWD/k6:/scripts:ro" -e SUITE=part1 -e BASE_URL=http://host.docker.internal:30080 -e ORDER_URL=http://host.docker.internal:8002 grafana/k6:0.54.0 run /scripts/load-test.js
 ```
 
 Sem `ORDER_URL` (e sem o port-forward), os outros três cenários correm normalmente e o `queue_burst` é ignorado.

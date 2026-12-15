@@ -17,6 +17,10 @@ from services.order_locks import OrderLocks
 from services.thread_operations import complete_thread_operation
 
 
+class PaymentDeclined(Exception):
+    """A definitive refusal persisted before returning HTTP 422."""
+
+
 class PaymentsService:
     def __init__(
         self,
@@ -41,7 +45,8 @@ class PaymentsService:
 
             configuration = self.fault_configuration.snapshot()
             rate = configuration.error_rate
-            failed = rate == 1 or (rate > 0 and self._random() < rate)
+            declined = self.fault_configuration.take_decline()
+            failed = declined or rate == 1 or (rate > 0 and self._random() < rate)
             if configuration.delay_seconds > 0:
                 await self._sleep(configuration.delay_seconds)
             payment = Payment(
@@ -52,6 +57,8 @@ class PaymentsService:
                 processed_at=datetime.now(timezone.utc),
             )
             await complete_thread_operation(self.repository.save_attempt, payment)
+            if declined:
+                raise PaymentDeclined
             return payment, True
 
     async def lookup(self, order_id: UUID) -> PaymentLookup:

@@ -134,8 +134,8 @@ class ConfigurationConcurrencyTests(unittest.IsolatedAsyncioTestCase):
                 applied = []
                 replace = store.replace
 
-                def record(configuration):
-                    result = replace(configuration)
+                def record(configuration, declines=0):
+                    result = replace(configuration, declines)
                     applied.append(result)
                     return result
 

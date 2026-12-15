@@ -37,6 +37,18 @@ class SimulatedErrorTests(unittest.TestCase):
             connection.row_factory = sqlite3.Row
             return [dict(row) for row in connection.execute("SELECT * FROM payment_attempts")]
 
+    def test_limited_declines_are_persisted_and_reset(self):
+        config = {"error_rate": 0, "delay_seconds": 0}
+        url = "/payments/configure-faults?declines=1"
+        self.assertEqual(self.client.post(url, json=config).status_code, 200)
+        self.assertEqual(self.client.post("/payments", json=self.request).status_code, 422)
+        self.assertEqual(self.attempts()[0]["status"], "FAILED")
+        self.assertEqual(self.client.post("/payments", json=self.request).status_code, 201)
+        self.client.post(url, json=config)
+        self.configure(0)
+        new_order = {**self.request, "order_id": str(uuid4())}
+        self.assertEqual(self.client.post("/payments", json=new_order).status_code, 201)
+
     def test_zero_and_one_do_not_draw_random_values(self):
         with patch.object(self.service, "_random", side_effect=AssertionError("Unexpected draw")):
             for rate, expected_http, status in ((0, 201, "SUCCESS"), (1, 500, "FAILED")):

@@ -2,14 +2,14 @@ import logging
 import sqlite3
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 
 from uuid import UUID
 
 from model.payment import Payment, PaymentCreate, PaymentLookup, PaymentStatus
 from model.fault_configuration import FaultConfiguration
 from repositories.payments_repository import PaymentAmountConflict
-from services.payments_service import PaymentsService
+from services.payments_service import PaymentDeclined, PaymentsService
 
 
 logger = logging.getLogger(__name__)
@@ -34,8 +34,9 @@ def get_payments_service(request: Request) -> PaymentsService:
 async def configure_faults(
     configuration: FaultConfiguration,
     service: Annotated[PaymentsService, Depends(get_payments_service)],
+    declines: int = Query(0, ge=0, description="Decline the next N new payment attempts with HTTP 422"),
 ):
-    return service.fault_configuration.replace(configuration)
+    return service.fault_configuration.replace(configuration, declines)
 
 
 @router.post(
@@ -69,6 +70,8 @@ async def create_payment(
 ):
     try:
         result, created = await service.process(payment)
+    except PaymentDeclined:
+        raise HTTPException(status_code=422, detail="Payment declined") from None
     except PaymentAmountConflict:
         raise HTTPException(status_code=409, detail={
             "code": "PAYMENT_AMOUNT_CONFLICT",

@@ -154,6 +154,36 @@ async def test_reservation_queue_precedes_saga_and_excludes_payment(
             await asyncio.gather(*requests, return_exceptions=True)
 
 
+@pytest.mark.asyncio
+async def test_checkout_limit_is_per_event_and_held_until_payment(database, order_data, monkeypatch):
+    monkeypatch.setattr("main.MAX_CHECKOUTS_PER_EVENT", 1)
+    paying = asyncio.Event()
+    resume = asyncio.Event()
+
+    async def pay(*args, **kwargs):
+        if not paying.is_set():
+            paying.set()
+            await resume.wait()
+        return payment_response(201, {"status": "SUCCESS"})
+
+    with (
+        patch("services.saga_orchestrator.reserve_inventory", side_effect=successful_reservation),
+        patch("services.saga_orchestrator.process_payment", pay),
+    ):
+        first = asyncio.create_task(create_order(OrderCreate(**order_data)))
+        await asyncio.wait_for(paying.wait(), 2)
+        queued = asyncio.create_task(create_order(OrderCreate(**order_data)))
+        try:
+            other = OrderCreate(**{**order_data, "event_id": 2})
+            assert (await asyncio.wait_for(create_order(other), 2)).status == OrderStatus.CONFIRMED
+            assert len(storage.get_all_orders()) == 2
+            assert not queued.done()
+        finally:
+            resume.set()
+            results = await asyncio.wait_for(asyncio.gather(first, queued), 2)
+        assert all(result.status == OrderStatus.CONFIRMED for result in results)
+
+
 @pytest.mark.parametrize("event_id,price,total", [
     (1, "142.72", "285.44"),
     (2, "18.69", "37.38"),

@@ -8,6 +8,7 @@ from contextlib import AsyncExitStack, asynccontextmanager
 from datetime import datetime, timezone
 from decimal import Decimal
 from uuid import UUID, uuid4
+from weakref import WeakValueDictionary
 
 import httpx
 from fastapi import FastAPI, HTTPException, Request, status
@@ -145,6 +146,10 @@ if MAX_CONCURRENT_RESERVATIONS < 1:
     raise ValueError("MAX_CONCURRENT_RESERVATIONS must be positive")
 
 app.state.reservation_slots = asyncio.Semaphore(MAX_CONCURRENT_RESERVATIONS)
+MAX_CHECKOUTS_PER_EVENT = int(os.getenv("MAX_CHECKOUTS_PER_EVENT", "20"))
+if MAX_CHECKOUTS_PER_EVENT < 1:
+    raise ValueError("MAX_CHECKOUTS_PER_EVENT must be positive")
+event_slots = WeakValueDictionary()
 
 MAX_TICKETS_PER_ORDER = int(
     os.getenv("MAX_TICKETS_PER_ORDER", "4")
@@ -237,6 +242,10 @@ async def create_order(order: OrderCreate):
 
     # Manter o lease durante o pagamento sem ocupar uma vaga de reserva.
     async with AsyncExitStack() as leases:
+        # Bound contention on a hot event until confirmation or release.
+        # The context stack keeps the semaphore alive while requests use it.
+        slots = event_slots.setdefault(order.event_id, asyncio.Semaphore(MAX_CHECKOUTS_PER_EVENT))
+        await leases.enter_async_context(slots)
         async with app.state.reservation_slots:
             price = await get_ticket_price(order.event_id)
             new_order = OrderResponse(

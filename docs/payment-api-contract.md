@@ -77,6 +77,8 @@ Validação da etapa 11: 99 testes aprovados (89 anteriores + 10 novos), com rel
 
 ## Configuração dinâmica de falhas e atrasos
 
+O parâmetro de consulta opcional `declines=N` simula N recusas definitivas no processo atual. Por exemplo, `POST /payments/configure-faults?declines=980` com `{"error_rate":0,"delay_seconds":0}` recusa as próximas 980 tentativas novas. Cada recusa grava FAILED antes de responder HTTP 422 com `{"detail":"Payment declined"}`. O Order pode compensar sem repetir a cobrança. Pedidos idempotentes que recuperam um sucesso anterior não consomem recusas. A próxima configuração sem `declines` cancela as recusas restantes. O teste pressupõe um único processo Payment sem tráfego de terceiros.
+
 `POST /payments/configure-faults` substitui os dois campos obrigatórios e devolve HTTP 200 com o snapshot aplicado, sem envelope adicional:
 
 ```json
@@ -96,9 +98,9 @@ O gestor pertence ao PaymentsService da aplicação: começa a zero, substitui u
 
 **error_rate e delay_seconds são aplicados às novas tentativas.** A tentativa nova obtém um snapshot depois de adquirir o lock e excluir sucesso anterior; mudanças posteriores não afetam essa tentativa. Pedidos ainda à espera usam a configuração vigente quando começarem. Recuperações de sucesso não consultam a configuração nem sorteiam novamente.
 
-Na taxa zero, a tentativa tem SUCCESS; na taxa um, FAILED, sem sorteio em ambos os casos. Entre zero e um, usa random.random da biblioteca padrão: falha se o valor sorteado for estritamente inferior a error_rate. É uma probabilidade independente por tentativa, não uma quota garantida numa amostra pequena. Não há seed fixa em produção; o construtor PaymentsService permite injetar random_source para testes determinísticos.
+Quando as recusas definitivas terminam, aplica-se a taxa de erros técnicos. Com taxa zero a tentativa tem SUCCESS e com taxa um tem FAILED. Entre zero e um o serviço usa random.random e falha se o valor sorteado for inferior a error_rate.
 
-Cada tentativa concluída recebe UUID e timestamp UTC próprios e só é devolvida após commit. FAILED devolve HTTP 500 com os cinco campos Payment diretamente, sem envelope detail. Erro de armazenamento devolve HTTP 500 com detail="Payment storage unavailable", sem apresentar uma tentativa como persistida. O OpenAPI documenta ambos os formatos.
+Cada tentativa concluída recebe UUID e timestamp UTC próprios e só é devolvida após commit. Uma falha técnica simulada por error_rate devolve HTTP 500 com os cinco campos Payment diretamente. Erro de armazenamento devolve HTTP 500 com detail="Payment storage unavailable".
 
 Repetir após FAILED permite outra tentativa, preservando o histórico e o montante associado. Depois de um SUCCESS, repetições devolvem sempre o original com 200, mesmo a 100% de erros. Alterar o montante após falha ou sucesso continua a devolver 409. O atraso aplica-se a SUCCESS e FAILED, antes de gerar processed_at e gravar a tentativa. Repor os dois campos a zero não encurta esperas em curso. Cancelar a espera não guarda resultado final; preserva a associação e liberta o lock para retry. Um timeout do cliente não implica necessariamente cancelamento. Operações SQLite já agendadas continuam protegidas até terminar. Os testes verificam que outras compras e a configuração continuam disponíveis durante a espera.
 
@@ -199,6 +201,7 @@ Usar o formato padrão de validação FastAPI: objeto com `detail` contendo a li
 | Nova tentativa bem-sucedida | `201` | Payment com `SUCCESS` |
 | Repetição após sucesso | `200` | Payment original com `SUCCESS` |
 | Falha simulada | `500` | Payment com `FAILED` |
+| Recusa definitiva simulada | `422` | `Payment declined`, tentativa `FAILED` persistida |
 | Erro técnico inesperado | `500` | Corpo sem garantia de formato Payment |
 | Montante em conflito | `409` | Erro `PAYMENT_AMOUNT_CONFLICT` |
 | Pedido inválido | `422` | Erro de validação FastAPI |

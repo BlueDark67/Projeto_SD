@@ -2,15 +2,14 @@ import http from 'k6/http';
 import { check, sleep } from 'k6';
 import exec from 'k6/execution';
 import { Counter, Trend } from 'k6/metrics';
+import { ORDER_URL, PAYMENT_URL, HEADERS, NORMAL, readJson, configureFaults } from './common.js';
 
-const ORDER = __ENV.ORDER_URL || 'http://order:8002';
-const CATALOG = __ENV.CATALOG_URL || 'http://catalog:8001';
-const INVENTORY = __ENV.INVENTORY_URL || 'http://inventory:8005';
-const PAYMENT = __ENV.PAYMENT_URL || 'http://payment:8004';
+// Parte II, Fase 2: Saga com 1000 compras e 20 bilhetes.
+const CATALOG_URL = __ENV.CATALOG_URL || 'http://catalog:8001';
+const INVENTORY_URL = __ENV.INVENTORY_URL || 'http://inventory:8005';
 const VUS = 1000;
 const TICKETS = 20;
 const COMPENSATION_SAMPLES = VUS - TICKETS;
-const JSON_HEADERS = { 'Content-Type': 'application/json' };
 const EXPECTED_CHECKOUT = http.expectedStatuses(201, 502);
 
 const confirmed = new Counter('saga_burst_confirmed');
@@ -19,15 +18,16 @@ const compensated = new Counter('saga_verified_compensations');
 const checkoutLatency = new Trend('saga_checkout_http_duration', true);
 
 export const options = {
+  teardownTimeout: '30s',
   scenarios: {
     purchase_burst: {
+      exec: 'purchaseBurst',
       executor: 'per-vu-iterations',
       vus: VUS,
       iterations: 1,
       maxDuration: '3m',
     },
   },
-  teardownTimeout: '30s',
   thresholds: {
     'checks{stage:burst_dispatch}': ['rate==1'],
     'checks{stage:persisted_state}': ['rate==1'],
@@ -40,49 +40,30 @@ export const options = {
   },
 };
 
+// Parte II, Fase 2: preparacao, compras e verificacao da Saga.
 function requireCondition(condition, message) {
   if (!condition) throw new Error(message);
 }
 
-function json(response) {
-  try {
-    return response.json() || {};
-  } catch {
-    return {};
-  }
-}
-
-function setFaultRate(errorRate) {
-  const response = http.post(
-    `${PAYMENT}/payments/configure-faults`,
-    JSON.stringify({ error_rate: errorRate, delay_seconds: 0 }),
-    { headers: JSON_HEADERS, timeout: '10s' }
-  );
-  const state = json(response);
-  requireCondition(
-    response.status === 200 && state.error_rate === errorRate && state.delay_seconds === 0,
-    `Failed to configure Payment (error_rate=${errorRate}): HTTP ${response.status}`
-  );
-}
-
 function stockMatches(response, eventId, total, available) {
-  const stock = json(response);
+  const stock = readJson(response);
   return response.status === 200 && stock.event_id === eventId &&
     stock.total_tickets === total && stock.available_tickets === available;
 }
 
 function createStock(eventId, tickets) {
-  const existing = http.get(`${INVENTORY}/inventory/${eventId}`, {
-    responseCallback: http.expectedStatuses(404), timeout: '10s',
+  const existing = http.get(`${INVENTORY_URL}/inventory/${eventId}`, {
+    responseCallback: http.expectedStatuses(200, 404), timeout: '10s',
   });
   requireCondition(
-    existing.status === 404 && json(existing).detail?.code === 'EVENT_NOT_FOUND',
+    (existing.status === 404 && readJson(existing).detail?.code === 'EVENT_NOT_FOUND') ||
+      stockMatches(existing, eventId, readJson(existing).total_tickets, readJson(existing).total_tickets),
     `Inventory event ${eventId} must be unused (HTTP ${existing.status})`
   );
   const response = http.post(
-    `${INVENTORY}/inventory/stock`,
+    `${INVENTORY_URL}/inventory/stock`,
     JSON.stringify({ event_id: eventId, total_tickets: tickets }),
-    { headers: JSON_HEADERS, timeout: '10s' }
+    { headers: HEADERS, timeout: '10s' }
   );
   requireCondition(stockMatches(response, eventId, tickets, tickets),
     `Failed to seed event ${eventId}: HTTP ${response.status}`);
@@ -90,9 +71,9 @@ function createStock(eventId, tickets) {
 
 function checkout(eventId, email) {
   return http.post(
-    `${ORDER}/orders`,
+    `${ORDER_URL}/orders`,
     JSON.stringify({ event_id: eventId, quantity: 1, email }),
-    { headers: JSON_HEADERS, responseCallback: EXPECTED_CHECKOUT, timeout: '120s' }
+    { headers: HEADERS, responseCallback: EXPECTED_CHECKOUT, timeout: '120s' }
   );
 }
 
@@ -108,11 +89,11 @@ function checkoutOutcome(response, body) {
 function persistedStateMatches(orderId, eventId, email, outcome, price) {
   if (outcome !== 'success' && outcome !== 'compensated') return false;
   const [orderResponse, paymentResponse] = http.batch([
-    ['GET', `${ORDER}/orders/${orderId}`, null, { timeout: '15s' }],
-    ['GET', `${PAYMENT}/payments/orders/${orderId}`, null, { timeout: '15s' }],
+    ['GET', `${ORDER_URL}/orders/${orderId}`, null, { timeout: '15s' }],
+    ['GET', `${PAYMENT_URL}/payments/orders/${orderId}`, null, { timeout: '15s' }],
   ]);
-  const order = json(orderResponse);
-  const payment = json(paymentResponse);
+  const order = readJson(orderResponse);
+  const payment = readJson(paymentResponse);
   const orderStatus = outcome === 'success' ? 'CONFIRMED' : 'FAILED';
   const paymentStatus = { success: 'SUCCESS', compensated: 'FAILED' };
   return orderResponse.status === 200 && order.order_id === orderId &&
@@ -124,7 +105,7 @@ function persistedStateMatches(orderId, eventId, email, outcome, price) {
 }
 
 function sagaDurations() {
-  const response = http.get(`${ORDER}/metrics`, { timeout: '10s' });
+  const response = http.get(`${ORDER_URL}/metrics`, { timeout: '10s' });
   requireCondition(response.status === 200 &&
     response.body.includes('# TYPE saga_duration_seconds histogram'),
     'Order must expose the saga_duration_seconds histogram');
@@ -153,23 +134,20 @@ function meanMilliseconds(before, after, expectedCount) {
 
 export function setup() {
   const before = sagaDurations();
-  const eventId = 1;
-  const event = http.get(`${CATALOG}/events/${eventId}`);
-  const price = Number(json(event).base_price);
+  // The other load scenarios only buy tickets for events 1–20.
+  const eventId = 100;
+  const event = http.get(`${CATALOG_URL}/events/${eventId}`);
+  const price = Number(readJson(event).base_price);
   requireCondition(event.status === 200 && price > 0, 'Missing Catalog price');
   createStock(eventId, TICKETS);
-  const ready = http.post(
-    `${ORDER}/test/burst?tickets=${TICKETS}&failures=${COMPENSATION_SAMPLES}`
-  );
-  requireCondition(ready.status === 200 && json(ready).ready,
-    'Start Order with k6/saga-compose.yml before running the burst');
+  requireCondition(configureFaults(NORMAL, COMPENSATION_SAMPLES), 'Failed to configure declines');
   // Align all VUs to an absolute second after their initialization.
   const startAt = Math.ceil((Date.now() + 15000) / 1000) * 1000;
   console.log(`Starting ${VUS} purchases for event ${eventId} at ${new Date(startAt).toISOString()}`);
   return { eventId, price, startAt, before };
 }
 
-export default function ({ eventId, price, startAt }) {
+export function purchaseBurst({ eventId, price, startAt }) {
   const email = `saga-${eventId}-${exec.vu.idInTest}@ticketmei.pt`;
   while (Date.now() < startAt) {
     sleep(Math.max(0, startAt - Date.now()) / 1000);
@@ -179,7 +157,7 @@ export default function ({ eventId, price, startAt }) {
   check(startedAt, { 'purchase launched in the shared second': (time) => time - startAt < 1000 },
     { stage: 'burst_dispatch' });
 
-  const body = json(response);
+  const body = readJson(response);
   const outcome = checkoutOutcome(response, body);
   confirmed.add(Number(outcome === 'success'));
   rejected.add(Number(outcome === 'rejected'));
@@ -199,8 +177,8 @@ export default function ({ eventId, price, startAt }) {
 }
 
 export function teardown({ eventId, before }) {
-  setFaultRate(0);
-  const remaining = http.get(`${INVENTORY}/inventory/${eventId}`, { timeout: '10s' });
+  requireCondition(configureFaults(NORMAL), 'Failed to restore Payment');
+  const remaining = http.get(`${INVENTORY_URL}/inventory/${eventId}`, { timeout: '10s' });
   requireCondition(stockMatches(remaining, eventId, TICKETS, 0),
     `Event ${eventId} must have zero available tickets after the burst`);
   const afterBurst = sagaDurations();
