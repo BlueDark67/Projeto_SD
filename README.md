@@ -716,7 +716,7 @@ kubectl -n ticketmei get pvc inventory-data
 | `POST /inventory/reserve` | Reserva bilhetes para um `order_id` |
 | `POST /inventory/release` | Devolve os bilhetes de um `order_id` (compensação da Saga) |
 | `GET /inventory/{event_id}` | Consulta o stock de um evento |
-| `POST /inventory/stock` | Define o stock de um evento e apaga as reservas ativas desse evento |
+| `POST /inventory/stock` | Define o stock quando todos os bilhetes estão disponíveis. Caso contrário, devolve 409 `STOCK_IN_USE` |
 | `GET /metrics` | `inventory_requests_total`, `inventory_request_duration_seconds` e `inventory_available_tickets` |
 
 A reserva é uma transação `BEGIN IMMEDIATE` com um `UPDATE` condicional (`WHERE available_tickets >= ?`), por isso não há overbooking com pedidos concorrentes. Um `CHECK` na base garante `0 <= available_tickets <= total_tickets`. Um `release` de um `order_id` desconhecido fica registado, para recusar um `reserve` atrasado.
@@ -741,7 +741,7 @@ No Compose e em Kubernetes, o Inventory consulta `GET /events` do Catalog no arr
 
 Por omissão o stock corresponde a `total_tickets`. O CI define `INVENTORY_MIN_TICKETS=20000` para os ensaios de carga em volumes novos. Os comandos abaixo usam Bash. Em PowerShell, definir `$env:INVENTORY_MIN_TICKETS="20000"` antes de executar `docker compose up -d --build --wait` numa sessão de teste. O teste de Saga cria os seus próprios eventos.
 
-Correr o carregamento à mão, nunca duas vezes em simultâneo nem com vendas em curso: criar o stock é uma reposição completa, por isso uma segunda execução pode apagar reservas feitas entretanto. Antes de o automatizar no cluster, o Inventory precisa de uma operação que só crie o stock se ele não existir.
+O carregamento manual preserva as reservas e as vendas. Se houver bilhetes indisponíveis, o Inventory recusa a reposição mesmo que o pedido repita a capacidade atual. Para repetir um teste com vendas confirmadas, usar um novo evento.
 
 ## Monitorização
 

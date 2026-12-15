@@ -60,12 +60,15 @@ class ReleaseTests(InventoryTestCase):
         self.assert_order_released(await self.reserve(order_id))
         self.assertEqual(await self.available(), 20)
 
-    async def test_release_after_stock_reset_adds_nothing(self):
+    async def test_stock_change_requires_release_of_active_reservations(self):
         order_id = uuid4()
         await self.reserve(order_id, quantity=3)
-        await self.set_stock(1, 20)
+        self.assertEqual((await self.set_stock(1, 5)).status_code, 409)
+        self.assertEqual(await self.available(), 17)
         self.assert_released(await self.release(order_id), order_id)
         self.assertEqual(await self.available(), 20)
+        self.assertEqual((await self.set_stock(1, 5)).status_code, 200)
+        self.assertEqual(await self.available(), 5)
 
     async def test_released_order_stays_blocked_after_stock_reset(self):
         order_id = uuid4()

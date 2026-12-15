@@ -7,6 +7,10 @@ from uuid import UUID
 from model.inventory import Release, Reservation, ReserveRequest, Stock, StockSet
 
 
+class StockInUse(Exception):
+    pass
+
+
 class ReservationRefused(Exception):
     def __init__(self, code: str, message: str):
         super().__init__(message)
@@ -84,18 +88,16 @@ class InventoryRepository:
     def set_stock(self, event_id: int, total_tickets: int) -> Stock:
         with self._connection() as connection:
             with self._transaction(connection):
-                connection.execute("""
+                updated = connection.execute("""
                     INSERT INTO stock (event_id, total_tickets, available_tickets)
                     VALUES (?, ?, ?)
                     ON CONFLICT (event_id) DO UPDATE SET
                         total_tickets = excluded.total_tickets,
                         available_tickets = excluded.available_tickets
-                """, (event_id, total_tickets, total_tickets))
-                # Released rows stay, so a late reserve for them is still refused.
-                connection.execute(
-                    "DELETE FROM reservations WHERE event_id = ? AND status = 'RESERVED'",
-                    (event_id,),
-                )
+                    WHERE stock.available_tickets = stock.total_tickets
+                """, (event_id, total_tickets, total_tickets)).rowcount
+                if updated == 0:
+                    raise StockInUse
         return Stock(event_id=event_id, total_tickets=total_tickets, available_tickets=total_tickets)
 
     def get_stock(self, event_id: int) -> Stock | None:
