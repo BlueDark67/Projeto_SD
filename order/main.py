@@ -4,7 +4,7 @@ import os
 import sqlite3
 import time
 
-from contextlib import asynccontextmanager
+from contextlib import AsyncExitStack, asynccontextmanager
 from datetime import datetime, timezone
 from decimal import Decimal
 from uuid import UUID, uuid4
@@ -137,6 +137,14 @@ app = FastAPI(
 )
 
 
+# Limite por worker. Os pedidos em espera ainda nao possuem um lease
+# nem consomem o timeout do pool HTTP do Inventory.
+MAX_CONCURRENT_RESERVATIONS = int(os.getenv("MAX_CONCURRENT_RESERVATIONS", "16"))
+if MAX_CONCURRENT_RESERVATIONS < 1:
+    raise ValueError("MAX_CONCURRENT_RESERVATIONS must be positive")
+
+app.state.reservation_slots = asyncio.Semaphore(MAX_CONCURRENT_RESERVATIONS)
+
 MAX_TICKETS_PER_ORDER = int(
     os.getenv("MAX_TICKETS_PER_ORDER", "4")
 )
@@ -266,95 +274,98 @@ async def create_order(order: OrderCreate):
             ),
         )
 
-    new_order = OrderResponse(
-        order_id=uuid4(),
-        customer_id=order.customer_id or uuid4(),
-        event_id=order.event_id,
-        quantity=order.quantity,
-        email=order.email,
-        created_at=datetime.now(timezone.utc),
-        total_amount=TICKET_PRICE_EUR * order.quantity,
-        status=OrderStatus.PENDING,
-    )
-
-    # ----------------------------------
-    # ETAPA 1: ORDER + SAGA
-    # ----------------------------------
-
-    try:
-        create_order_with_saga(new_order)
-
-    except (OSError, sqlite3.Error, ValueError) as error:
-        logger.exception(
-            "Failed to create Order and Saga"
-        )
-
-        raise HTTPException(
-            status_code=503,
-            detail="Order storage unavailable",
-        ) from error
-
-    async with saga_lease(new_order.order_id):
-        # ----------------------------------
-        # ETAPA 2: INVENTORY RESERVE
-        # ----------------------------------
-
-        try:
-            await reserve_for_saga(new_order)
-
-        except InventoryStockError:
-            logger.info(
-                "Insufficient inventory for order %s",
-                new_order.order_id,
+    # Manter o lease durante o pagamento sem ocupar uma vaga de reserva.
+    async with AsyncExitStack() as leases:
+        async with app.state.reservation_slots:
+            new_order = OrderResponse(
+                order_id=uuid4(),
+                customer_id=order.customer_id or uuid4(),
+                event_id=order.event_id,
+                quantity=order.quantity,
+                email=order.email,
+                created_at=datetime.now(timezone.utc),
+                total_amount=TICKET_PRICE_EUR * order.quantity,
+                status=OrderStatus.PENDING,
             )
 
-            count_order(new_order)
+            # ----------------------------------
+            # ETAPA 1: ORDER + SAGA
+            # ----------------------------------
 
-            return error_response(
-                409,
-                "Insufficient stock",
-                new_order,
-            )
+            try:
+                create_order_with_saga(new_order)
 
-        except InventoryConflictError as error:
-            logger.warning(
-                "Inventory conflict for order %s: %s",
-                new_order.order_id,
-                error,
-            )
+            except (OSError, sqlite3.Error, ValueError) as error:
+                logger.exception(
+                    "Failed to create Order and Saga"
+                )
 
-            count_order(new_order)
+                raise HTTPException(
+                    status_code=503,
+                    detail="Order storage unavailable",
+                ) from error
 
-            # EVENT_NOT_FOUND termina definitivamente
-            # a encomenda no orquestrador.
-            if str(error) == "Event not found in Inventory":
+            await leases.enter_async_context(saga_lease(new_order.order_id))
+            # ----------------------------------
+            # ETAPA 2: INVENTORY RESERVE
+            # ----------------------------------
+
+            try:
+                await reserve_for_saga(new_order)
+
+            except InventoryStockError:
+                logger.info(
+                    "Insufficient inventory for order %s",
+                    new_order.order_id,
+                )
+
+                count_order(new_order)
+
                 return error_response(
-                    404,
-                    "Event not found",
+                    409,
+                    "Insufficient stock",
                     new_order,
                 )
 
-            # Um conflito de ID pode necessitar
-            # de reconciliacao antes de abortar.
-            return error_response(
-                503,
-                "Inventory reservation requires reconciliation",
-                new_order,
-            )
+            except InventoryConflictError as error:
+                logger.warning(
+                    "Inventory conflict for order %s: %s",
+                    new_order.order_id,
+                    error,
+                )
 
-        except InventoryReservationUnknown:
-            logger.warning(
-                "Inventory reservation result unknown for %s",
-                new_order.order_id,
-            )
+                count_order(new_order)
 
-            count_order(new_order)
+                # EVENT_NOT_FOUND termina definitivamente
+                # a encomenda no orquestrador.
+                if str(error) == "Event not found in Inventory":
+                    return error_response(
+                        404,
+                        "Event not found",
+                        new_order,
+                    )
 
-            return error_response(
-                503,
-                "Inventory reservation result unknown",
-                new_order,
-            )
+                # Um conflito de ID pode necessitar
+                # de reconciliacao antes de abortar.
+                return error_response(
+                    503,
+                    "Inventory reservation requires reconciliation",
+                    new_order,
+                )
+
+            except InventoryReservationUnknown:
+                logger.warning(
+                    "Inventory reservation result unknown for %s",
+                    new_order.order_id,
+                )
+
+                count_order(new_order)
+
+                return error_response(
+                    503,
+                    "Inventory reservation result unknown",
+                    new_order,
+                )
 
         # ----------------------------------
         # ETAPA 3: PAYMENT

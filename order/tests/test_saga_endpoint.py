@@ -1,4 +1,5 @@
 
+import asyncio
 from unittest.mock import AsyncMock, patch
 
 import httpx
@@ -6,10 +7,11 @@ import pytest
 import storage
 
 from fastapi.testclient import TestClient
+from starlette.datastructures import State
 
-from main import app
+from main import app, create_order
 from resilience.circuit_breaker import CircuitOpenError
-from models.order import OrderStatus
+from models.order import OrderCreate, OrderStatus
 from services.saga_storage import SagaState, get_saga
 
 
@@ -95,6 +97,52 @@ def saved_order_and_saga():
     assert saga is not None
 
     return order, saga
+
+
+@pytest.mark.asyncio
+async def test_reservation_queue_precedes_saga_and_excludes_payment(
+    database, order_data, monkeypatch
+):
+    monkeypatch.setattr(app, "state", State({"reservation_slots": asyncio.Semaphore(1)}))
+    reserving = asyncio.Event()
+    allow_reservation = asyncio.Event()
+    paying = asyncio.Event()
+    allow_payment = asyncio.Event()
+
+    async def reserve(order_id, event_id, quantity):
+        if reserving.is_set():
+            return inventory_response(409, {"detail": {"code": "INSUFFICIENT_STOCK"}})
+        reserving.set()
+        await allow_reservation.wait()
+        return successful_reservation(order_id, event_id, quantity)
+
+    async def pay(*args, **kwargs):
+        paying.set()
+        await allow_payment.wait()
+        return payment_response(201, {"status": "SUCCESS"})
+
+    with (
+        patch("services.saga_orchestrator.reserve_inventory", reserve),
+        patch("services.saga_orchestrator.process_payment", pay),
+        patch("main.publish_confirmed_order", new_callable=AsyncMock),
+    ):
+        requests = [
+            asyncio.create_task(create_order(OrderCreate(**order_data)))
+            for _ in range(2)
+        ]
+        try:
+            await asyncio.wait_for(reserving.wait(), 2)
+            # The queued request must not create recoverable state.
+            assert len(storage.get_all_orders()) == 1
+            allow_reservation.set()
+            await asyncio.wait_for(paying.wait(), 2)
+            assert (await asyncio.wait_for(requests[1], 2)).status_code == 409
+            allow_payment.set()
+            assert (await requests[0]).status == OrderStatus.CONFIRMED
+        finally:
+            for task in requests:
+                task.cancel()
+            await asyncio.gather(*requests, return_exceptions=True)
 
 
 def test_endpoint_success(client, order_data):

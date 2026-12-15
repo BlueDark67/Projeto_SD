@@ -883,6 +883,8 @@ Usar volumes de teste novos. O carregamento de stock só inicializa eventos que 
 
 ### Teste de carga k6 da Fase 2 (Saga)
 
+O Order admite até 16 reservas em simultâneo por processo, configuráveis com `MAX_CONCURRENT_RESERVATIONS` (inteiro positivo). Os pedidos adicionais aguardam antes de criar a encomenda e adquirir o lease da Saga. Assim, a espera não consome o prazo do lease nem o timeout da chamada ao Inventory. A vaga fica livre após a reserva, mesmo que o pagamento demore. O tempo em fila conta para a latência HTTP do cliente.
+
 Executar numa stack de teste dedicada, sem compras concorrentes. O ensaio cria dois eventos de teste no Inventory e configura falhas no Payment.
 
 ```sh
