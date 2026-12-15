@@ -2,7 +2,7 @@
 
 Para: Pessoa 3 (infraestrutura). Data: 07/12/2026.
 
-O repositório já inclui o Inventory no Compose, na recolha do Prometheus, nos manifestos Kubernetes e na publicação pelo CI. Os exemplos abaixo registam a proposta original. A configuração atual do Compose mantém a porta 8005 interna e usa o healthcheck do Dockerfile. Os ficheiros em `k8s/inventory/` incluem também o ConfigMap do caminho SQLite. O carregamento de stock no teste k6 continua pendente.
+O repositório já inclui o Inventory no Compose, na recolha do Prometheus, nos manifestos Kubernetes e na publicação pelo CI. Os exemplos abaixo registam a proposta original. A configuração atual do Compose mantém a porta 8005 interna e usa o healthcheck do Dockerfile. Os ficheiros em `k8s/inventory/` incluem também o ConfigMap do caminho SQLite.
 
 Resumo: porta 8005, uma réplica e um processo (SQLite), volume em `/var/lib/inventory`, utilizador 10001. O Dockerfile já define `INVENTORY_DATABASE_PATH`.
 
@@ -204,37 +204,14 @@ Acrescentar o Inventory nos mesmos sítios onde está o Payment:
 | Dicionário `services` em Python | `"inventory": ("k8s/inventory/deployment.yaml", "ticketmei-inventory"),` |
 | `git add` do último passo | `k8s/inventory/deployment.yaml` |
 
-Quando o Order chamar o Inventory, o teste k6 do CI precisa de stock. Acrescentar antes do passo "Run k6 load test":
+## 5. Inicialização do stock
 
-```yaml
-- name: Seed inventory stock
-  run: docker compose exec -T inventory python -m seeds.seed_stock --catalog-url http://catalog:8001
-```
-
-## 5. Carregar o stock
-
-Sem stock, o `reserve` responde 404. O script já vai dentro da imagem e fala com o Inventory pelo próprio contentor.
-
-Compose:
-
-```bash
-docker compose exec inventory python -m seeds.seed_stock --catalog-url http://catalog:8001
-```
-
-Kubernetes:
-
-```bash
-kubectl exec -n ticketmei deploy/inventory -- python -m seeds.seed_stock --catalog-url http://catalog:8001
-```
-
-Para o teste k6 da Saga, juntar `--test-event-id 1` (repõe o evento 1 com 20 bilhetes).
-
-É um passo manual de propósito: correr o carregamento duas vezes em simultâneo pode apagar reservas. Automatizá-lo no cluster exige primeiro uma operação no Inventory que só crie o stock se ele não existir.
+O Compose e os ConfigMaps de Kubernetes definem `CATALOG_URL=http://catalog:8001`. O Inventory consulta o Catalog no arranque e insere os eventos novos numa transação com `ON CONFLICT (event_id) DO NOTHING`. O endpoint administrativo de reposição de stock não é usado. Consultar o [README](../README.md#carregar-o-stock) para a configuração de testes.
 
 ## Verificar antes de dar por concluído
 
 - **Visibilidade do pacote:** os manifestos não usam `imagePullSecrets`. Depois da primeira publicação, confirmar no GitHub que `ticketmei-inventory` é público, como os restantes, ou o cluster não descarrega a imagem.
 - **Primeira sincronização:** entre o merge e o commit do CI com a etiqueta, o pod fica em `ImagePullBackOff`. Deve recuperar sozinho.
-- **Cluster global:** confirmar que há `kubectl exec` para carregar o stock e armazenamento para o PVC.
+- **Cluster global:** confirmar que há acesso ao Catalog e armazenamento para o PVC.
 
 Ficaram de fora o dashboard do Grafana e o alerta `InventoryDown`.

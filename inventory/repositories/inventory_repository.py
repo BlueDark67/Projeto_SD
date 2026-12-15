@@ -4,7 +4,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from uuid import UUID
 
-from model.inventory import Release, Reservation, ReserveRequest, Stock
+from model.inventory import Release, Reservation, ReserveRequest, Stock, StockSet
 
 
 class ReservationRefused(Exception):
@@ -68,6 +68,18 @@ class InventoryRepository:
                         status TEXT NOT NULL CHECK (status IN ('RESERVED', 'RELEASED'))
                     )
                 """)
+
+    def has_stock(self) -> bool:
+        with self._connection() as connection:
+            return connection.execute("SELECT 1 FROM stock LIMIT 1").fetchone() is not None
+
+    def add_missing_stock(self, events: list[StockSet]) -> None:
+        with self._connection() as connection, self._transaction(connection):
+            connection.executemany("""
+                INSERT INTO stock (event_id, total_tickets, available_tickets)
+                VALUES (?, ?, ?)
+                ON CONFLICT (event_id) DO NOTHING
+            """, [(e.event_id, e.total_tickets, e.total_tickets) for e in events])
 
     def set_stock(self, event_id: int, total_tickets: int) -> Stock:
         with self._connection() as connection:

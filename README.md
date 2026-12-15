@@ -737,16 +737,9 @@ python -m venv .venv
 
 #### Carregar o stock
 
-Com o Catalog (porta 8001) e o Inventory a correr, a partir de `inventory/`:
+No Compose e em Kubernetes, o Inventory consulta `GET /events` do Catalog no arranque e cria apenas os eventos em falta. Reiniciar preserva o stock existente e as reservas. Se o Catalog estiver indisponível, o Inventory usa os dados persistidos. Sem dados, o arranque falha até o Catalog estar disponível. Para correr fora dos contentores, definir `CATALOG_URL=http://127.0.0.1:8001` antes de iniciar o Inventory.
 
-```bash
-.venv/Scripts/python.exe -m seeds.seed_stock
-.venv/Scripts/python.exe -m seeds.seed_stock --test-event-id 1
-```
-
-O primeiro comando define o stock apenas dos eventos do Catalog que ainda não o têm. O segundo repõe ainda o evento 1 com 20 bilhetes (`--test-tickets` altera o número), para o teste k6 da Saga. Os endereços vêm de `CATALOG_URL` e `INVENTORY_URL`; por omissão usam `127.0.0.1`, porque no Windows `localhost` atrasa cada pedido cerca de 2 s.
-
-Antes do k6, o CI usa `--min-tickets 20000` para criar stock suficiente em cada evento da stack de teste. Assim, esgotar um evento não interfere com a medição do circuit breaker. A opção aplica-se apenas a eventos sem stock. Para reproduzir o ensaio localmente, usar volumes de teste novos e executar `docker compose exec -T inventory python -m seeds.seed_stock --catalog-url http://catalog:8001 --min-tickets 20000`. O limite de 20 bilhetes do ensaio da Saga continua a ser definido por `--test-event-id`.
+Por omissão o stock corresponde a `total_tickets`. O CI define `INVENTORY_MIN_TICKETS=20000` para os ensaios de carga em volumes novos. Os comandos abaixo usam Bash. Em PowerShell, definir `$env:INVENTORY_MIN_TICKETS="20000"` antes de executar `docker compose up -d --build --wait` numa sessão de teste. O teste de Saga cria os seus próprios eventos.
 
 Correr o carregamento à mão, nunca duas vezes em simultâneo nem com vendas em curso: criar o stock é uma reposição completa, por isso uma segunda execução pode apagar reservas feitas entretanto. Antes de o automatizar no cluster, o Inventory precisa de uma operação que só crie o stock se ele não existir.
 
@@ -872,8 +865,7 @@ Todos os testes de carga estão em [k6/load-test.js](./k6/load-test.js). A vari�
 Com `SUITE=all`, o teste de resiliência só começa aos 400 s, depois dos cenários da Parte I: a degradação do Payment faria falhar as compras da Parte I se corressem ao mesmo tempo. Cada grupo tem os seus thresholds (`http_req_failed{suite:part1}` só conta a Parte I, porque o teste de resiliência produz `503` de propósito).
 
 ```bash
-docker compose up -d --build --wait
-docker compose exec -T inventory python -m seeds.seed_stock --catalog-url http://catalog:8001 --min-tickets 20000
+INVENTORY_MIN_TICKETS=20000 docker compose up -d --build --wait
 docker compose --profile testing run --rm k6                      # tudo, como no CI
 docker compose --profile testing run --rm k6 run -e SUITE=part1 load-test.js
 docker compose --profile testing run --rm k6 run -e SUITE=resilience -e FAULT_MODE=errors load-test.js
@@ -916,8 +908,7 @@ O teste repõe o Payment no início e no fim, mesmo quando é abortado. Falha se
 Com a stack Compose, em PowerShell ou Bash, só o teste de resiliência:
 
 ```bash
-docker compose up -d --build --wait
-docker compose exec -T inventory python -m seeds.seed_stock --catalog-url http://catalog:8001 --min-tickets 20000
+INVENTORY_MIN_TICKETS=20000 docker compose up -d --build --wait
 docker compose --profile testing run --rm k6 run -e SUITE=resilience -e FAULT_MODE=latency load-test.js
 docker compose --profile testing run --rm k6 run -e SUITE=resilience -e FAULT_MODE=errors load-test.js
 ```
@@ -1037,7 +1028,7 @@ Inventory usa o seu próprio ambiente (`requirements-dev.txt`). A partir de `inv
 .venv/Scripts/python.exe -m unittest discover -s tests -v
 ```
 
-São 41 testes: stock, reserva, libertação, idempotência, concorrência (50 pedidos para 20 bilhetes), métricas e carregamento do stock. Correm em processo, sem servidor nem serviços externos.
+Os 45 testes cobrem stock, reserva, libertação, idempotência, concorrência (50 pedidos para 20 bilhetes), métricas e inicialização automática. Correm em processo, sem servidor nem serviços externos.
 
 ### Testes dos modelos de Payment
 
