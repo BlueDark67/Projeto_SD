@@ -1,5 +1,6 @@
 
 import asyncio
+from decimal import Decimal
 from unittest.mock import AsyncMock, patch
 
 import httpx
@@ -17,6 +18,15 @@ from services.saga_storage import SagaState, get_saga
 
 @pytest.fixture
 def database(tmp_path, monkeypatch):
+    catalog = AsyncMock()
+    catalog.get.return_value = httpx.Response(
+        200, json={"base_price": "12.35"}, request=httpx.Request("GET", "http://catalog/events/1")
+    )
+    monkeypatch.setattr(app, "state", State({
+        "catalog": catalog,
+        "outbox_ready": asyncio.Event(),
+        "reservation_slots": asyncio.Semaphore(16),
+    }))
     path = str(tmp_path / "orders.db")
 
     monkeypatch.setattr(
@@ -103,7 +113,7 @@ def saved_order_and_saga():
 async def test_reservation_queue_precedes_saga_and_excludes_payment(
     database, order_data, monkeypatch
 ):
-    monkeypatch.setattr(app, "state", State({"reservation_slots": asyncio.Semaphore(1)}))
+    app.state.reservation_slots = asyncio.Semaphore(1)
     reserving = asyncio.Event()
     allow_reservation = asyncio.Event()
     paying = asyncio.Event()
@@ -124,7 +134,6 @@ async def test_reservation_queue_precedes_saga_and_excludes_payment(
     with (
         patch("services.saga_orchestrator.reserve_inventory", reserve),
         patch("services.saga_orchestrator.process_payment", pay),
-        patch("main.publish_confirmed_order", new_callable=AsyncMock),
     ):
         requests = [
             asyncio.create_task(create_order(OrderCreate(**order_data)))
@@ -145,7 +154,16 @@ async def test_reservation_queue_precedes_saga_and_excludes_payment(
             await asyncio.gather(*requests, return_exceptions=True)
 
 
-def test_endpoint_success(client, order_data):
+@pytest.mark.parametrize("event_id,price,total", [
+    (1, "142.72", "285.44"),
+    (2, "18.69", "37.38"),
+])
+def test_endpoint_success(client, order_data, event_id, price, total):
+    order_data.update(event_id=event_id, base_price="0.01", total_amount="0.02")
+    app.state.catalog.get.return_value = httpx.Response(
+        200, json={"id": event_id, "base_price": price},
+        request=httpx.Request("GET", f"http://catalog/events/{event_id}"),
+    )
 
     async def reserve(order_id, event_id, quantity):
         return successful_reservation(
@@ -168,10 +186,6 @@ def test_endpoint_success(client, order_data):
             new_callable=AsyncMock,
             return_value=payment,
         ) as payment_mock,
-        patch(
-            "main.publish_confirmed_order",
-            new_callable=AsyncMock,
-        ) as publish_mock,
     ):
         response = client.post(
             "/orders",
@@ -182,10 +196,12 @@ def test_endpoint_success(client, order_data):
     assert response.json()["status"] == "CONFIRMED"
 
     inventory_mock.assert_awaited_once()
-    payment_mock.assert_awaited_once()
-    publish_mock.assert_awaited_once()
+    assert app.state.outbox_ready.is_set()
 
     order, saga = saved_order_and_saga()
+    app.state.catalog.get.assert_awaited_once_with(f"/events/{event_id}")
+    assert Decimal(response.json()["total_amount"]) == order.total_amount == Decimal(total)
+    payment_mock.assert_awaited_once_with(order.order_id, Decimal(total))
 
     assert order.status == OrderStatus.CONFIRMED
     assert saga["state"] == SagaState.COMPLETED.value
@@ -194,6 +210,23 @@ def test_endpoint_success(client, order_data):
 
     assert len(events) == 1
     assert events[0]["event_type"] == "OrderCreated"
+
+
+@pytest.mark.parametrize("status,body,expected", [
+    (404, {}, 404),
+    (500, {}, 503),
+    (200, {}, 502),
+    (200, {"base_price": "1.234"}, 502),
+    (200, {"base_price": "0.00"}, 502),
+])
+def test_catalog_error_before_reservation(client, order_data, status, body, expected):
+    app.state.catalog.get.return_value = httpx.Response(
+        status, json=body, request=httpx.Request("GET", "http://catalog/events/1")
+    )
+    with patch("main.reserve_for_saga") as reserve:
+        assert client.post("/orders", json=order_data).status_code == expected
+        reserve.assert_not_awaited()
+    assert not storage.get_all_orders()
 
 
 def test_endpoint_insufficient_stock(client, order_data):

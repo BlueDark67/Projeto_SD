@@ -73,7 +73,7 @@ Também pode responder 422 ou 503.
 
 Define o stock de um evento e responde 200 com o mesmo corpo do GET. `total_tickets` pode ser zero. Responde 503 `INVENTORY_UNAVAILABLE` se a base de dados falhar.
 
-**É uma reposição completa:** `total_tickets` e `available_tickets` passam ao novo valor e as reservas ativas desse evento são apagadas. Os `order_id` já libertados continuam recusados. Serve para carregar dados e preparar testes; não usar com vendas em curso. Depois de uma reposição, um `release` de uma reserva apagada não devolve bilhetes.
+Para um evento novo ou com todos os bilhetes disponíveis, `total_tickets` e `available_tickets` passam ao novo valor. Se houver bilhetes reservados ou vendidos, responde 409 `STOCK_IN_USE` e mantém a capacidade, a disponibilidade e as reservas. A verificação e a atualização são atómicas. Os `order_id` já libertados continuam recusados.
 
 ## Falhas e repetições (para o Order)
 

@@ -19,7 +19,7 @@ OUTBOX_DISPATCH_TIMEOUT = float(
 )
 
 
-async def outbox_recovery_worker() -> None:
+async def outbox_recovery_worker(ready: asyncio.Event) -> None:
     """
     Procura periodicamente eventos por publicar.
 
@@ -43,7 +43,8 @@ async def outbox_recovery_worker() -> None:
 
     try:
         while True:
-
+            ready.clear()
+            retry = True
             try:
                 result = await asyncio.wait_for(
                     dispatch_pending_outbox_events(),
@@ -56,7 +57,8 @@ async def outbox_recovery_worker() -> None:
                         result["published"],
                     )
 
-                if result["failed"] > 0:
+                retry = result["failed"] > 0
+                if retry:
                     logger.warning(
                         "Outbox dispatch failed for %s events",
                         result["failed"],
@@ -72,9 +74,16 @@ async def outbox_recovery_worker() -> None:
                     "Unexpected outbox recovery error"
                 )
 
-            await asyncio.sleep(
-                OUTBOX_POLL_INTERVAL
-            )
+            # Durante uma falha, evitar repetir todo o lote a cada nova compra.
+            if retry:
+                await asyncio.sleep(OUTBOX_POLL_INTERVAL)
+                continue
+
+            # Acorda com uma nova compra ou periodicamente para recuperar pendentes.
+            try:
+                await asyncio.wait_for(ready.wait(), timeout=OUTBOX_POLL_INTERVAL)
+            except asyncio.TimeoutError:
+                pass
 
     except asyncio.CancelledError:
         logger.info(

@@ -9,7 +9,9 @@ from datetime import datetime, timezone
 from decimal import Decimal
 from uuid import UUID, uuid4
 
+import httpx
 from fastapi import FastAPI, HTTPException, Request, status
+from pydantic import BaseModel, Field
 from fastapi.responses import JSONResponse, Response
 
 from prometheus_client import (
@@ -37,10 +39,6 @@ from services.background_jobs import (
     outbox_recovery_worker,
 )
 
-from services.outbox_dispatcher import (
-    dispatch_pending_outbox_events,
-)
-
 from services.saga_orchestrator import (
     InventoryCompensationPending,
     InventoryConflictError,
@@ -63,10 +61,7 @@ from services.saga_storage import (
     create_order_with_saga,
 )
 
-from storage import (
-    get_order as load_order,
-    get_pending_outbox_events,
-)
+from storage import get_order as load_order
 
 
 logger = logging.getLogger(__name__)
@@ -82,8 +77,13 @@ async def lifespan(app: FastAPI):
       - Saga: recupera compensacoes pendentes.
     """
 
+    app.state.catalog = httpx.AsyncClient(
+        base_url=os.getenv("CATALOG_URL", "http://localhost:8001"),
+        timeout=5.0,
+    )
+    app.state.outbox_ready = asyncio.Event()
     outbox_task = asyncio.create_task(
-        outbox_recovery_worker(),
+        outbox_recovery_worker(app.state.outbox_ready),
         name="outbox_recovery_worker",
     )
 
@@ -124,6 +124,7 @@ async def lifespan(app: FastAPI):
                     result,
                 )
 
+        await app.state.catalog.aclose()
         await close_publisher()
         await close_payment_client()
         await close_inventory_client()
@@ -149,9 +150,21 @@ MAX_TICKETS_PER_ORDER = int(
     os.getenv("MAX_TICKETS_PER_ORDER", "4")
 )
 
-TICKET_PRICE_EUR = Decimal(
-    os.getenv("TICKET_PRICE_EUR", "10.00")
-)
+class CatalogEvent(BaseModel):
+    base_price: Decimal = Field(gt=0, max_digits=10, decimal_places=2)
+
+
+async def get_ticket_price(event_id: int) -> Decimal:
+    try:
+        response = await app.state.catalog.get(f"/events/{event_id}")
+        if response.status_code == 404:
+            raise HTTPException(status_code=404, detail="Event not found")
+        response.raise_for_status()
+        return CatalogEvent.model_validate_json(response.content).base_price
+    except httpx.HTTPError as error:
+        raise HTTPException(status_code=503, detail="Catalog unavailable") from error
+    except ValueError as error:
+        raise HTTPException(status_code=502, detail="Invalid event price") from error
 
 
 def count_order(order: OrderResponse) -> None:
@@ -184,58 +197,6 @@ def error_response(
     )
 
 
-async def publish_confirmed_order(
-    order: OrderResponse,
-) -> None:
-    """
-    Tenta publicar OrderCreated atraves do Outbox.
-
-    A encomenda ja esta confirmada em SQLite.
-
-    Se a publicacao falhar, o evento continua
-    pendente para o worker do Outbox.
-    """
-
-    try:
-        await dispatch_pending_outbox_events()
-
-        pending_events = get_pending_outbox_events()
-
-    except (OSError, sqlite3.Error) as error:
-        logger.exception(
-            "Outbox unavailable for order %s",
-            order.order_id,
-        )
-
-        raise HTTPException(
-            status_code=503,
-            detail=(
-                "Order confirmed but message "
-                "publication is pending"
-            ),
-        ) from error
-
-    event_pending = any(
-        event["order_id"] == str(order.order_id)
-        and event["event_type"] == "OrderCreated"
-        for event in pending_events
-    )
-
-    if event_pending:
-        logger.warning(
-            "OrderCreated still pending for %s",
-            order.order_id,
-        )
-
-        raise HTTPException(
-            status_code=503,
-            detail=(
-                "Order confirmed but message "
-                "publication is pending"
-            ),
-        )
-
-
 @app.get("/")
 def home():
     return {
@@ -256,7 +217,7 @@ async def create_order(order: OrderCreate):
     2. Reservar bilhetes.
     3. Executar pagamento.
     4. Confirmar Order + Saga + Outbox.
-    5. Publicar OrderCreated.
+    5. Sinalizar ao worker que existe um evento para publicar.
 
     Falhas definitivas:
       - Finalizar ou compensar.
@@ -277,6 +238,7 @@ async def create_order(order: OrderCreate):
     # Manter o lease durante o pagamento sem ocupar uma vaga de reserva.
     async with AsyncExitStack() as leases:
         async with app.state.reservation_slots:
+            price = await get_ticket_price(order.event_id)
             new_order = OrderResponse(
                 order_id=uuid4(),
                 customer_id=order.customer_id or uuid4(),
@@ -284,7 +246,7 @@ async def create_order(order: OrderCreate):
                 quantity=order.quantity,
                 email=order.email,
                 created_at=datetime.now(timezone.utc),
-                total_amount=TICKET_PRICE_EUR * order.quantity,
+                total_amount=price * order.quantity,
                 status=OrderStatus.PENDING,
             )
 
@@ -438,30 +400,9 @@ async def create_order(order: OrderCreate):
                 new_order,
             )
 
-        # ----------------------------------
-        # ETAPA 4: OUTBOX
-        # ----------------------------------
-
-        # Neste ponto, process_payment_for_saga
-        # ja confirmou atomicamente:
-        #
-        #   Order = CONFIRMED
-        #   Saga = COMPLETED
-        #   Outbox = OrderCreated pendente
-
-        try:
-            await publish_confirmed_order(new_order)
-
-        except HTTPException:
-            # A encomenda permanece CONFIRMED.
-            # O worker do Outbox pode publicar depois.
-            count_order(new_order)
-            raise
-
-        # ----------------------------------
-        # ETAPA 5: RESULTADO FINAL
-        # ----------------------------------
-
+        # CONFIRMED e OrderCreated ja foram gravados na mesma transacao.
+        # A resposta ao cliente nao depende da disponibilidade do RabbitMQ.
+        app.state.outbox_ready.set()
         count_order(new_order)
 
         logger.info(

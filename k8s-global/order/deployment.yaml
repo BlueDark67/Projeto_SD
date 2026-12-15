@@ -26,7 +26,7 @@ spec:
         fsGroupChangePolicy: OnRootMismatch
       containers:
         - name: order
-          image: ghcr.io/bluedark67/ticketmei-order:sha-0428c94a20fc60eb49a197eb712bafd5ea3bf84d
+          image: ghcr.io/bluedark67/ticketmei-order:sha-a7a520987333f17549f577455c198f6e6a4e2b43
           imagePullPolicy: IfNotPresent
           securityContext:
             allowPrivilegeEscalation: false
@@ -65,8 +65,8 @@ spec:
               value: "8"
             - name: MAX_TICKETS_PER_ORDER
               value: "10"
-            - name: TICKET_PRICE_EUR
-              value: "10.00"
+            - name: CATALOG_URL
+              value: http://catalog:8001
             - name: ORDER_DATABASE_PATH
               value: /var/lib/order/orders.db
             - name: PAYMENT_URL

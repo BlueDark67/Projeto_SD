@@ -502,19 +502,19 @@ Corpo de `POST /orders`:
 A compra guardada tem `order_id`, `customer_id`, `event_id`, `quantity`, `email`, `created_at`, `total_amount` e `status` (`PENDING`, `CONFIRMED`, `CANCELLED` ou `FAILED`).
 
 - Pedidos inválidos ou acima de `MAX_TICKETS_PER_ORDER` bilhetes devolvem `422`.
-- A compra é gravada como `PENDING` antes do pagamento. `CONFIRMED` e o evento `OrderCreated` são gravados na mesma transação (outbox) e publicados em `orders.exchange`.
+- A compra é gravada como `PENDING` antes do pagamento. Após o pagamento, o Order grava `CONFIRMED` e o evento `OrderCreated` na mesma transação e devolve `201 Created` com o `order_id`.
 - Circuito OPEN: a reserva é libertada, a compra passa a `FAILED` e o serviço devolve `503` com `{"error": "Payment system unavailable, try again later"}`, sem chamar o Payment. Se o `release` falhar, a Saga fica em `COMPENSATION_PENDING` e o worker de recuperação repete-o.
 - Pagamento recusado (`422`) ou falha gravada pelo Payment (`500` com `status: FAILED`, depois da última tentativa): reserva libertada, compra `FAILED` e `502`. Resultado desconhecido (timeout, erro de rede ou erro de armazenamento do Payment): compra mantida `PENDING`, Saga em `PAYMENT_UNKNOWN` e `503` (`Payment result unknown`). Conflito de idempotência: `409`.
 - Recuperação (worker, a cada `SAGA_RECOVERY_INTERVAL_SECONDS`): depois de `SAGA_RESERVATION_RECOVERY_GRACE_SECONDS` sem progresso, uma Saga em `PAYMENT_UNKNOWN` (ou `PAYMENT_PENDING` após um reinício) é resolvida com `GET /payments/orders/{order_id}` do Payment, sem repetir o `POST /payments`: `SUCCESS` confirma a compra e publica `OrderCreated`; `FAILED` ou `NOT_FOUND` libertam a reserva e a compra passa a `FAILED`; `PROCESSING` ou erro mantêm o estado. Uma reserva em `RESERVATION_UNKNOWN` há mais de `SAGA_RESERVATION_GIVE_UP_SECONDS` é libertada (o `release` bloqueia um `reserve` atrasado) e a compra passa a `FAILED`.
-- Se o evento não puder ser publicado, o evento fica pendente no outbox, é reenviado pelo worker de recuperação e o pedido devolve `503`.
-- O `total_amount` é calculado com o preço fixo `TICKET_PRICE_EUR`.
+- O worker do outbox publica `OrderCreated` em `orders.exchange` em segundo plano. Se o RabbitMQ estiver indisponível, o evento fica pendente e o worker volta a tentar sem repetir a reserva ou a cobrança. A compra continua confirmada.
+- Antes de reservar, o Order consulta `GET /events/{event_id}` no Catalog e calcula `total_amount = base_price × quantity` em euros. O Payment recebe o valor guardado na encomenda. Se o evento não existir (404), o Catalog estiver indisponível (503) ou o preço for inválido ou não positivo (502), a compra termina antes de iniciar a Saga.
 
 | Variável | Omissão | Descrição |
 |---|---|---|
 | `RABBITMQ_URL` | `amqp://guest:guest@rabbitmq:5672/` | Ligação ao RabbitMQ |
 | `RABBITMQ_QUEUE` | `order_created` | Fila de publicação |
 | `MAX_TICKETS_PER_ORDER` | `10` | Máximo de bilhetes por compra |
-| `TICKET_PRICE_EUR` | `10.00` | Preço por bilhete |
+| `CATALOG_URL` | `http://localhost:8001` | URL do Catalog (`http://catalog:8001` em Compose e Kubernetes) |
 | `ORDER_DATABASE_PATH` | `data/orders.db` | Ficheiro SQLite (`/var/lib/order/orders.db` em Compose e Kubernetes) |
 | `PAYMENT_URL` | `http://payment:8004` | Endereço do Payment |
 | `PAYMENT_TIMEOUT` | `5.0` | Timeout (s) de cada chamada ao Payment |
@@ -716,7 +716,7 @@ kubectl -n ticketmei get pvc inventory-data
 | `POST /inventory/reserve` | Reserva bilhetes para um `order_id` |
 | `POST /inventory/release` | Devolve os bilhetes de um `order_id` (compensação da Saga) |
 | `GET /inventory/{event_id}` | Consulta o stock de um evento |
-| `POST /inventory/stock` | Define o stock de um evento e apaga as reservas ativas desse evento |
+| `POST /inventory/stock` | Define o stock quando todos os bilhetes estão disponíveis. Caso contrário, devolve 409 `STOCK_IN_USE` |
 | `GET /metrics` | `inventory_requests_total`, `inventory_request_duration_seconds` e `inventory_available_tickets` |
 
 A reserva é uma transação `BEGIN IMMEDIATE` com um `UPDATE` condicional (`WHERE available_tickets >= ?`), por isso não há overbooking com pedidos concorrentes. Um `CHECK` na base garante `0 <= available_tickets <= total_tickets`. Um `release` de um `order_id` desconhecido fica registado, para recusar um `reserve` atrasado.
@@ -737,18 +737,11 @@ python -m venv .venv
 
 #### Carregar o stock
 
-Com o Catalog (porta 8001) e o Inventory a correr, a partir de `inventory/`:
+No Compose e em Kubernetes, o Inventory consulta `GET /events` do Catalog no arranque e cria apenas os eventos em falta. Reiniciar preserva o stock existente e as reservas. Se o Catalog estiver indisponível, o Inventory usa os dados persistidos. Sem dados, o arranque falha até o Catalog estar disponível. Para correr fora dos contentores, definir `CATALOG_URL=http://127.0.0.1:8001` antes de iniciar o Inventory.
 
-```bash
-.venv/Scripts/python.exe -m seeds.seed_stock
-.venv/Scripts/python.exe -m seeds.seed_stock --test-event-id 1
-```
+Por omissão o stock corresponde a `total_tickets`. O CI define `INVENTORY_MIN_TICKETS=20000` para os ensaios de carga em volumes novos. Os comandos abaixo usam Bash. Em PowerShell, definir `$env:INVENTORY_MIN_TICKETS="20000"` antes de executar `docker compose up -d --build --wait` numa sessão de teste. O teste de Saga cria os seus próprios eventos.
 
-O primeiro comando define o stock apenas dos eventos do Catalog que ainda não o têm. O segundo repõe ainda o evento 1 com 20 bilhetes (`--test-tickets` altera o número), para o teste k6 da Saga. Os endereços vêm de `CATALOG_URL` e `INVENTORY_URL`; por omissão usam `127.0.0.1`, porque no Windows `localhost` atrasa cada pedido cerca de 2 s.
-
-Antes do k6, o CI usa `--min-tickets 20000` para criar stock suficiente em cada evento da stack de teste. Assim, esgotar um evento não interfere com a medição do circuit breaker. A opção aplica-se apenas a eventos sem stock. Para reproduzir o ensaio localmente, usar volumes de teste novos e executar `docker compose exec -T inventory python -m seeds.seed_stock --catalog-url http://catalog:8001 --min-tickets 20000`. O limite de 20 bilhetes do ensaio da Saga continua a ser definido por `--test-event-id`.
-
-Correr o carregamento à mão, nunca duas vezes em simultâneo nem com vendas em curso: criar o stock é uma reposição completa, por isso uma segunda execução pode apagar reservas feitas entretanto. Antes de o automatizar no cluster, o Inventory precisa de uma operação que só crie o stock se ele não existir.
+O carregamento manual preserva as reservas e as vendas. Se houver bilhetes indisponíveis, o Inventory recusa a reposição mesmo que o pedido repita a capacidade atual. Para repetir um teste com vendas confirmadas, usar um novo evento.
 
 ## Monitorização
 
@@ -872,8 +865,7 @@ Todos os testes de carga estão em [k6/load-test.js](./k6/load-test.js). A vari�
 Com `SUITE=all`, o teste de resiliência só começa aos 400 s, depois dos cenários da Parte I: a degradação do Payment faria falhar as compras da Parte I se corressem ao mesmo tempo. Cada grupo tem os seus thresholds (`http_req_failed{suite:part1}` só conta a Parte I, porque o teste de resiliência produz `503` de propósito).
 
 ```bash
-docker compose up -d --build --wait
-docker compose exec -T inventory python -m seeds.seed_stock --catalog-url http://catalog:8001 --min-tickets 20000
+INVENTORY_MIN_TICKETS=20000 docker compose up -d --build --wait
 docker compose --profile testing run --rm k6                      # tudo, como no CI
 docker compose --profile testing run --rm k6 run -e SUITE=part1 load-test.js
 docker compose --profile testing run --rm k6 run -e SUITE=resilience -e FAULT_MODE=errors load-test.js
@@ -885,20 +877,20 @@ Usar volumes de teste novos. O carregamento de stock só inicializa eventos que 
 
 O Order admite até 16 reservas em simultâneo por processo, configuráveis com `MAX_CONCURRENT_RESERVATIONS` (inteiro positivo). Os pedidos adicionais aguardam antes de criar a encomenda e adquirir o lease da Saga. Assim, a espera não consome o prazo do lease nem o timeout da chamada ao Inventory. A vaga fica livre após a reserva, mesmo que o pagamento demore. O tempo em fila conta para a latência HTTP do cliente.
 
-Executar numa stack de teste dedicada, sem compras concorrentes. O ensaio cria dois eventos de teste no Inventory e configura falhas no Payment.
+Executar numa stack de teste dedicada, sem outras compras. O ensaio cria um evento com 20 bilhetes e configura falhas no Payment.
 
 ```sh
-docker compose -f docker-compose.yml -f k6/saga-compose.yml up -d --wait --build order
+docker compose -f docker-compose.yml -f k6/saga-compose.yml up -d --wait --build --force-recreate inventory order
 docker compose -f docker-compose.yml -f k6/saga-compose.yml --profile testing run --rm --no-deps k6 run saga-test.js
 ```
 
-O script cria um evento com 20 bilhetes e sincroniza 1 000 VUs no mesmo segundo. Cada VU compra um bilhete diretamente no Order. Passar pelo Gateway exercitaria o rate limiter por IP. Os limiares exigem 20 respostas confirmadas e 980 rejeitadas por falta de stock. Uma rejeição antes da reserva não exige libertação e conta apenas como Saga abortada. O teste consulta o estado persistido de cada encomenda no Order e no Payment, confirma que os 20 pagamentos bem-sucedidos correspondem às encomendas confirmadas e verifica que o Inventory termina com `available_tickets=0`.
+Os 1 000 VUs enviam um pedido cada no mesmo segundo diretamente ao Order, evitando o limite por IP do Gateway. Cada pedido tenta comprar um bilhete para o mesmo evento.
 
-O ficheiro `k6/saga-compose.yml` dá ao Order 30 segundos por chamada ao Inventory e ao Payment e alarga o limiar de latência do circuit breaker para 25 segundos durante este ensaio. Assim, a rajada mede a concorrência sobre o stock com margem para a fila de pedidos. O ensaio do circuit breaker usa a configuração normal do Compose.
+Só neste ensaio, [saga_order.py](./k6/saga_order.py) mantém até 20 compras em processamento e põe as restantes em fila. O Payment começa com 100% de falhas. Cada compra reserva um bilhete, recebe uma falha de pagamento e liberta o bilhete para reutilização. Após terminarem as primeiras 980 compras, o teste repõe a taxa de falhas a zero e admite as últimas 20. O Compose usa uma tentativa de pagamento por compra e um limiar de 1 000 falhas para impedir que o circuito interrompa o ensaio.
 
-Depois da rajada, o script executa 980 compras adicionais em sequência num segundo evento com um único bilhete e força 100% de falhas no Payment. Cada compensação só conta depois de verificar a encomenda e o pagamento em estado FAILED e confirmar que o bilhete voltou a estar disponível. O teste exige exatamente 980 compensações verificadas. Compara a duração média das Sagas no Order e o p95 HTTP por resultado. A comparação inclui a diferença de carga entre as duas fases.
+O k6 exige 20 confirmações, 980 compensações e zero rejeições por falta de stock. Verifica cada encomenda e pagamento pelas APIs, o stock final de zero bilhetes e os contadores de libertações do Order. Compara a duração média das Sagas e o p95 HTTP por resultado. A latência HTTP inclui a espera em fila, maior para as confirmações por serem processadas no fim.
 
-Apenas neste ensaio, o Compose limita o pagamento a uma tentativa por compra e configura a abertura do circuito para 1 000 falhas consecutivas. Assim, as 980 compras chegam ao Payment. O script repõe a taxa de falhas a zero no fim. Recriar o Order com `docker compose up -d --wait order` antes de testar o circuit breaker na mesma stack.
+O ensaio usa o evento 1 do Catalog e verifica o seu preço no Order e no Payment. O Inventory usa uma base temporária no contentor para preservar o stock normal. Recriar os dois serviços com `docker compose up -d --wait inventory order` para voltar à configuração normal antes de executar outros ensaios.
 
 ### Teste de carga k6 da Parte II (circuit breaker)
 
@@ -916,8 +908,7 @@ O teste repõe o Payment no início e no fim, mesmo quando é abortado. Falha se
 Com a stack Compose, em PowerShell ou Bash, só o teste de resiliência:
 
 ```bash
-docker compose up -d --build --wait
-docker compose exec -T inventory python -m seeds.seed_stock --catalog-url http://catalog:8001 --min-tickets 20000
+INVENTORY_MIN_TICKETS=20000 docker compose up -d --build --wait
 docker compose --profile testing run --rm k6 run -e SUITE=resilience -e FAULT_MODE=latency load-test.js
 docker compose --profile testing run --rm k6 run -e SUITE=resilience -e FAULT_MODE=errors load-test.js
 ```
@@ -1037,7 +1028,7 @@ Inventory usa o seu próprio ambiente (`requirements-dev.txt`). A partir de `inv
 .venv/Scripts/python.exe -m unittest discover -s tests -v
 ```
 
-São 41 testes: stock, reserva, libertação, idempotência, concorrência (50 pedidos para 20 bilhetes), métricas e carregamento do stock. Correm em processo, sem servidor nem serviços externos.
+Os 45 testes cobrem stock, reserva, libertação, idempotência, concorrência (50 pedidos para 20 bilhetes), métricas e inicialização automática. Correm em processo, sem servidor nem serviços externos.
 
 ### Testes dos modelos de Payment
 

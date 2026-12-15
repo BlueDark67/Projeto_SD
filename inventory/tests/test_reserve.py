@@ -83,13 +83,23 @@ class ReserveTests(InventoryTestCase):
         self.assertEqual(response.status_code, 200)
         self.assertEqual(await self.available(), 19)
 
-    async def test_stock_reset_forgets_reservations(self):
+    async def test_stock_reset_cannot_resell_the_last_ticket(self):
+        await self.set_stock(1, 1)
         order_id = uuid4()
-        await self.reserve(order_id, quantity=2)
-        await self.set_stock(1, 20)
-        response = await self.reserve(order_id, quantity=3)
-        self.assertEqual(response.status_code, 200)
-        self.assertEqual(await self.available(), 17)
+        self.assertEqual((await self.reserve(order_id)).status_code, 200)
+        self.assert_refused(await self.set_stock(1, 1), 409, "STOCK_IN_USE")
+        self.assert_refused(await self.reserve(uuid4()), 409, "INSUFFICIENT_STOCK")
+        self.assertEqual((await self.reserve(order_id)).status_code, 200)
+        self.assertEqual(await self.available(), 0)
+
+    async def test_concurrent_stock_updates_cannot_reopen_sold_tickets(self):
+        responses = await asyncio.gather(*(
+            call for _ in range(30)
+            for call in (self.reserve(uuid4()), self.set_stock(1, 20))
+        ))
+        self.assertEqual(sum(r.status_code == 200 for r in responses[::2]), 20)
+        self.assertEqual(self.reservations(), 20)
+        self.assertEqual(await self.available(), 0)
 
     async def test_busy_database_is_503(self):
         repository = self.app.state.inventory_service.repository

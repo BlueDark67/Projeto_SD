@@ -1,7 +1,7 @@
 """Load Inventory stock from the Catalog API.
 
-Only events without stock are created; --test-event-id resets that event
-(its active reservations are deleted). Do not run two copies at once.
+Only missing events are created. --test-event-id can reset an existing
+event only when all its tickets are available.
 """
 import argparse
 import json

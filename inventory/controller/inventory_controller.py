@@ -8,7 +8,7 @@ from fastapi import APIRouter, Depends, HTTPException, Path, Request
 from model.inventory import (
     MAX_INTEGER, Release, ReleaseRequest, Reservation, ReserveRequest, Stock, StockSet,
 )
-from repositories.inventory_repository import ReservationRefused
+from repositories.inventory_repository import ReservationRefused, StockInUse
 from services.inventory_service import InventoryService
 
 
@@ -37,8 +37,13 @@ def storage_errors():
 
 @router.post("/stock", response_model=Stock)
 def set_stock(request: StockSet, service: Service):
-    with storage_errors():
-        return service.set_stock(request)
+    try:
+        with storage_errors():
+            return service.set_stock(request)
+    except StockInUse:
+        raise HTTPException(status_code=409, detail={
+            "code": "STOCK_IN_USE", "message": "Event has active reservations",
+        }) from None
 
 
 @router.post("/reserve", response_model=Reservation)
