@@ -14,6 +14,23 @@ INVENTORY_TIMEOUT = float(
     os.getenv("INVENTORY_TIMEOUT", "5.0")
 )
 
+# Reutilizar o pool HTTP nas reservas e nas compensações.
+_client: httpx.AsyncClient | None = None
+
+
+def _get_client() -> httpx.AsyncClient:
+    global _client
+    if _client is None or _client.is_closed:
+        _client = httpx.AsyncClient(timeout=INVENTORY_TIMEOUT)
+    return _client
+
+
+async def close_inventory_client() -> None:
+    global _client
+    client, _client = _client, None
+    if client is not None:
+        await client.aclose()
+
 
 async def reserve_inventory(
     order_id: UUID,
@@ -33,13 +50,10 @@ async def reserve_inventory(
         "quantity": quantity,
     }
 
-    async with httpx.AsyncClient(
-        timeout=INVENTORY_TIMEOUT
-    ) as client:
-        return await client.post(
-            f"{INVENTORY_URL}/inventory/reserve",
-            json=payload,
-        )
+    return await _get_client().post(
+        f"{INVENTORY_URL}/inventory/reserve",
+        json=payload,
+    )
 
 
 async def release_inventory(
@@ -56,10 +70,7 @@ async def release_inventory(
         "order_id": str(order_id),
     }
 
-    async with httpx.AsyncClient(
-        timeout=INVENTORY_TIMEOUT
-    ) as client:
-        return await client.post(
-            f"{INVENTORY_URL}/inventory/release",
-            json=payload,
-        )
+    return await _get_client().post(
+        f"{INVENTORY_URL}/inventory/release",
+        json=payload,
+    )

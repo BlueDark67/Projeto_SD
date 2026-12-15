@@ -15,7 +15,7 @@ O Payment está integrado no Order, no Compose, no Kubernetes, no Prometheus/Gra
 | Order–Payment | Implementado: [circuit breaker, retry e respostas](#order); [roteiro de integração](docs/order-payment-integration.md). |
 | Notification | Consome `OrderCreated` publicado após o pagamento; [roteiro](docs/payment-notification-validation.md). |
 | Infraestrutura e métricas | Payment no Compose, em `k8s/payment/` (Service ClusterIP e NetworkPolicy), no Prometheus, no Grafana e no CI/GHCR; [checklist](docs/payment-infrastructure-validation.md). |
-| Teste de carga | [k6/payment-resilience-test.js](./k6/payment-resilience-test.js), descrito em [como o correr e os resultados](#teste-de-carga-k6-da-parte-ii-circuit-breaker); [roteiro](docs/payment-load-test-validation.md). |
+| Teste de carga | [k6/load-test.js](./k6/load-test.js), descrito em [como o correr e os resultados](#teste-de-carga-k6-da-parte-ii-circuit-breaker); [roteiro](docs/payment-load-test-validation.md). |
 
 Responsabilidades: a Pessoa 1 ficou com Order/CB/retry, a Pessoa 2 com Catalog/Notification/Payment e a Pessoa 3 com infraestrutura/monitorização/k6.
 
@@ -873,12 +873,13 @@ Com `SUITE=all`, o teste de resiliência só começa aos 400 s, depois dos cená
 
 ```bash
 docker compose up -d --build --wait
+docker compose exec -T inventory python -m seeds.seed_stock --catalog-url http://catalog:8001 --min-tickets 20000
 docker compose --profile testing run --rm k6                      # tudo, como no CI
 docker compose --profile testing run --rm k6 run -e SUITE=part1 load-test.js
-docker compose --profile testing run --rm k6 run -e SUITE=resilience -e RATE=10 -e FAULT_MODE=errors load-test.js
+docker compose --profile testing run --rm k6 run -e SUITE=resilience -e FAULT_MODE=errors load-test.js
 ```
 
-O serviço `k6` do Compose usa `RATE=10` (ver a limitação medida abaixo).
+Usar volumes de teste novos. O carregamento de stock só inicializa eventos que ainda não têm stock definido.
 
 ### Teste de carga k6 da Fase 2 (Saga)
 
@@ -897,7 +898,7 @@ Depois da rajada, o script força três falhas de pagamento num segundo evento e
 
 ### Teste de carga k6 da Parte II (circuit breaker)
 
-O cenário `cb_orders` de [k6/load-test.js](./k6/load-test.js) mantém `RATE` (por omissão 50) `POST /orders` por segundo diretamente no Order e degrada o Payment a meio do teste. Corre no CI com `SUITE=all` e `RATE=10`.
+O cenário `cb_orders` de [k6/load-test.js](./k6/load-test.js) mantém `RATE` (por omissão 50) `POST /orders` por segundo diretamente no Order e degrada o Payment a meio do teste. O Compose e o CI usam a taxa definida no script e executam `SUITE=all`.
 
 | Fase | Duração | Payment |
 |---|---|---|
@@ -912,8 +913,9 @@ Com a stack Compose, em PowerShell ou Bash, só o teste de resiliência:
 
 ```bash
 docker compose up -d --build --wait
-docker compose --profile testing run --rm k6 run -e SUITE=resilience -e RATE=10 -e FAULT_MODE=latency load-test.js
-docker compose --profile testing run --rm k6 run -e SUITE=resilience -e RATE=10 -e FAULT_MODE=errors load-test.js
+docker compose exec -T inventory python -m seeds.seed_stock --catalog-url http://catalog:8001 --min-tickets 20000
+docker compose --profile testing run --rm k6 run -e SUITE=resilience -e FAULT_MODE=latency load-test.js
+docker compose --profile testing run --rm k6 run -e SUITE=resilience -e FAULT_MODE=errors load-test.js
 ```
 
 **Porque a carga vai direta ao Order.** O RNF3 exige um rate limiter por IP no API Gateway, e o k6 envia a partir de um único IP: pelo Gateway, quase todos os 50 pedidos por segundo receberiam `429` e não chegariam ao Order nem ao Payment. O ensaio avalia o circuit breaker entre esses dois serviços, por isso envia `POST /orders` ao Order e o limite do Gateway mantém-se fixo. O rate limiter é validado à parte, no cenário `rate_limit` do `load-test.js`.
@@ -922,7 +924,16 @@ Acompanhar as transições do circuito e a latência no dashboard **TicketMEI Me
 
 Variáveis opcionais: `ORDER_URL`, `PAYMENT_URL`, `RATE`, `BASELINE_SECONDS`, `DEGRADED_SECONDS`, `RECOVERY_SECONDS` e `RECOVERED_SECONDS`. No Kubernetes, apontar `ORDER_URL` e `PAYMENT_URL` para port-forwards do Order e do Payment.
 
-**Limitação medida em 28/11/2026 (Compose local):** o Order confirma 10 compras/s com latência de cerca de 80 ms, mas satura a partir de 25/s. A 50/s o circuito abre ainda na referência e o teste reprova. Com `-e RATE=10`, os dois perfis cumprem todos os thresholds.
+**Resultado de 15/12/2026 em Compose local.** Com a reutilização das ligações HTTP entre Order e Inventory, o k6 passou todos os limiares do perfil `latency` a 50 pedidos/s. Em 270 s, o cenário `cb_orders` enviou 13 501 pedidos, sem iterações perdidas nem respostas inesperadas.
+
+| Fase | Confirmadas (201) | Circuito indisponível (503) | Pagamento incerto (503) | p95 HTTP |
+|---|---:|---:|---:|---:|
+| Referência | 2 998 | 0 | 2 | 135,95 ms |
+| Degradação | 0 | 5 745 | 255 | 121,48 ms |
+| Recuperação | 1 492 | 8 | 0 | 128,19 ms |
+| Após recuperação | 3 001 | 0 | 0 | 128,87 ms |
+
+O Prometheus registou o circuito aberto aos 69 s, nove segundos após a injeção do atraso. Registou tentativas em `HALF_OPEN` durante a degradação e o regresso a `CLOSED` aos 184 s, quatro segundos após a reposição do Payment. O p95 dos fallbacks durante a degradação foi de 74,09 ms (limite de 1 s).
 
 ### Testes de carga (k6)
 

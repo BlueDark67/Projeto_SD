@@ -270,7 +270,7 @@ services:
     working_dir: /ci-scripts
     volumes:
       - ./k6:/ci-scripts:ro
-    command: run -e ORDER_URL=http://order:8002 -e PAYMENT_URL=http://payment:8004 -e RATE=10 load-test.js
+    command: run -e ORDER_URL=http://order:8002 -e PAYMENT_URL=http://payment:8004 load-test.js
     networks:
       - ticketmei-net
     depends_on:

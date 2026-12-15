@@ -17,6 +17,7 @@ from prometheus_client import (
     generate_latest,
 )
 
+from clients.inventory_client import close_inventory_client
 from clients.payment_client import close_payment_client
 from messaging.publisher import close_publisher
 
@@ -125,6 +126,7 @@ async def lifespan(app: FastAPI):
 
         await close_publisher()
         await close_payment_client()
+        await close_inventory_client()
 
         logger.info("Order background workers stopped")
 

@@ -3,8 +3,28 @@ from uuid import uuid4
 
 import httpx
 import pytest
+import pytest_asyncio
 
 from clients import inventory_client
+
+
+@pytest_asyncio.fixture(autouse=True)
+async def cleanup_inventory_client():
+    yield
+    await inventory_client.close_inventory_client()
+
+
+@pytest.mark.asyncio
+async def test_reserve_and_release_share_client(mock_inventory):
+    order_id = uuid4()
+    await inventory_client.reserve_inventory(order_id, 1, 1)
+    client = inventory_client._client
+    await inventory_client.release_inventory(order_id)
+    assert inventory_client._client is client
+    assert not client.is_closed
+    await inventory_client.close_inventory_client()
+    assert client.is_closed
+    assert inventory_client._client is None
 
 
 @pytest.fixture
