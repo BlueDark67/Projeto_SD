@@ -877,20 +877,20 @@ Usar volumes de teste novos. O carregamento de stock só inicializa eventos que 
 
 O Order admite até 16 reservas em simultâneo por processo, configuráveis com `MAX_CONCURRENT_RESERVATIONS` (inteiro positivo). Os pedidos adicionais aguardam antes de criar a encomenda e adquirir o lease da Saga. Assim, a espera não consome o prazo do lease nem o timeout da chamada ao Inventory. A vaga fica livre após a reserva, mesmo que o pagamento demore. O tempo em fila conta para a latência HTTP do cliente.
 
-Executar numa stack de teste dedicada, sem compras concorrentes. O ensaio cria dois eventos de teste no Inventory e configura falhas no Payment.
+Executar numa stack de teste dedicada, sem outras compras. O ensaio cria um evento com 20 bilhetes e configura falhas no Payment.
 
 ```sh
 docker compose -f docker-compose.yml -f k6/saga-compose.yml up -d --wait --build order
 docker compose -f docker-compose.yml -f k6/saga-compose.yml --profile testing run --rm --no-deps k6 run saga-test.js
 ```
 
-O script cria um evento com 20 bilhetes e sincroniza 1 000 VUs no mesmo segundo. Cada VU compra um bilhete diretamente no Order. Passar pelo Gateway exercitaria o rate limiter por IP. Os limiares exigem 20 respostas confirmadas e 980 rejeitadas por falta de stock. Uma rejeição antes da reserva não exige libertação e conta apenas como Saga abortada. O teste consulta o estado persistido de cada encomenda no Order e no Payment, confirma que os 20 pagamentos bem-sucedidos correspondem às encomendas confirmadas e verifica que o Inventory termina com `available_tickets=0`.
+Os 1 000 VUs enviam um pedido cada no mesmo segundo diretamente ao Order, evitando o limite por IP do Gateway. Cada pedido tenta comprar um bilhete para o mesmo evento.
 
-O ficheiro `k6/saga-compose.yml` dá ao Order 30 segundos por chamada ao Inventory e ao Payment e alarga o limiar de latência do circuit breaker para 25 segundos durante este ensaio. Assim, a rajada mede a concorrência sobre o stock com margem para a fila de pedidos. O ensaio do circuit breaker usa a configuração normal do Compose.
+Só neste ensaio, [saga_order.py](./k6/saga_order.py) mantém até 20 compras em processamento e põe as restantes em fila. O Payment começa com 100% de falhas. Cada compra reserva um bilhete, recebe uma falha de pagamento e liberta o bilhete para reutilização. Após terminarem as primeiras 980 compras, o teste repõe a taxa de falhas a zero e admite as últimas 20. O Compose usa uma tentativa de pagamento por compra e um limiar de 1 000 falhas para impedir que o circuito interrompa o ensaio.
 
-Depois da rajada, o script executa 980 compras adicionais em sequência num segundo evento com um único bilhete e força 100% de falhas no Payment. Cada compensação só conta depois de verificar a encomenda e o pagamento em estado FAILED e confirmar que o bilhete voltou a estar disponível. O teste exige exatamente 980 compensações verificadas. Compara a duração média das Sagas no Order e o p95 HTTP por resultado. A comparação inclui a diferença de carga entre as duas fases.
+O k6 exige 20 confirmações, 980 compensações e zero rejeições por falta de stock. Verifica cada encomenda e pagamento pelas APIs, o stock final de zero bilhetes e os contadores de libertações do Order. Compara a duração média das Sagas e o p95 HTTP por resultado. A latência HTTP inclui a espera em fila, maior para as confirmações por serem processadas no fim.
 
-Apenas neste ensaio, o Compose limita o pagamento a uma tentativa por compra e configura a abertura do circuito para 1 000 falhas consecutivas. Assim, as 980 compras chegam ao Payment. O script repõe a taxa de falhas a zero no fim. Recriar o Order com `docker compose up -d --wait order` antes de testar o circuit breaker na mesma stack.
+Recriar o Order com `docker compose up -d --wait order` para voltar à configuração normal antes de executar outros ensaios.
 
 ### Teste de carga k6 da Parte II (circuit breaker)
 

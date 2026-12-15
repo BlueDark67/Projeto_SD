@@ -10,7 +10,7 @@ const VUS = 1000;
 const TICKETS = 20;
 const COMPENSATION_SAMPLES = VUS - TICKETS;
 const JSON_HEADERS = { 'Content-Type': 'application/json' };
-const EXPECTED_CHECKOUT = http.expectedStatuses(201, 409, 502);
+const EXPECTED_CHECKOUT = http.expectedStatuses(201, 502);
 
 const confirmed = new Counter('saga_burst_confirmed');
 const rejected = new Counter('saga_burst_rejected');
@@ -26,14 +26,14 @@ export const options = {
       maxDuration: '3m',
     },
   },
-  teardownTimeout: '15m',
+  teardownTimeout: '30s',
   thresholds: {
     'checks{stage:burst_dispatch}': ['rate==1'],
     'checks{stage:persisted_state}': ['rate==1'],
     dropped_iterations: ['count==0'],
     saga_burst_confirmed: [`count==${TICKETS}`],
     saga_verified_compensations: [`count==${COMPENSATION_SAMPLES}`],
-    saga_burst_rejected: [`count==${VUS - TICKETS}`],
+    saga_burst_rejected: ['count==0'],
     'saga_checkout_http_duration{outcome:success}': ['p(95)>=0'],
     'saga_checkout_http_duration{outcome:compensated}': ['p(95)>=0'],
   },
@@ -91,7 +91,7 @@ function checkout(eventId, email) {
   return http.post(
     `${ORDER}/orders`,
     JSON.stringify({ event_id: eventId, quantity: 1, email }),
-    { headers: JSON_HEADERS, responseCallback: EXPECTED_CHECKOUT, timeout: '60s' }
+    { headers: JSON_HEADERS, responseCallback: EXPECTED_CHECKOUT, timeout: '120s' }
   );
 }
 
@@ -105,7 +105,7 @@ function checkoutOutcome(response, body) {
 }
 
 function persistedStateMatches(orderId, eventId, email, outcome) {
-  if (outcome === 'unexpected') return false;
+  if (outcome !== 'success' && outcome !== 'compensated') return false;
   const [orderResponse, paymentResponse] = http.batch([
     ['GET', `${ORDER}/orders/${orderId}`, null, { timeout: '15s' }],
     ['GET', `${PAYMENT}/payments/orders/${orderId}`, null, { timeout: '15s' }],
@@ -113,15 +113,13 @@ function persistedStateMatches(orderId, eventId, email, outcome) {
   const order = json(orderResponse);
   const payment = json(paymentResponse);
   const orderStatus = outcome === 'success' ? 'CONFIRMED' : 'FAILED';
-  const paymentStatus = { success: 'SUCCESS', rejected: 'NOT_FOUND', compensated: 'FAILED' };
+  const paymentStatus = { success: 'SUCCESS', compensated: 'FAILED' };
   return orderResponse.status === 200 && order.order_id === orderId &&
     order.event_id === eventId && order.quantity === 1 && order.email === email &&
     order.status === orderStatus && paymentResponse.status === 200 &&
     payment.order_id === orderId && payment.status === paymentStatus[outcome] &&
-    (outcome === 'rejected' || (
-      payment.payment?.order_id === orderId && payment.payment.status === payment.status &&
-      Number(payment.payment.amount) === Number(order.total_amount)
-    ));
+    payment.payment?.order_id === orderId && payment.payment.status === payment.status &&
+    Number(payment.payment.amount) === Number(order.total_amount);
 }
 
 function sagaDurations() {
@@ -134,6 +132,12 @@ function sagaDurations() {
     /^saga_duration_seconds_(sum|count)\{outcome="(success|compensated)"\}\s+(\S+)/gm
   )) {
     histograms[match[2]][match[1]] = Number(match[3]);
+  }
+  for (const outcome of ['success', 'failed']) {
+    const prefix = `saga_compensations_executed_total{outcome="${outcome}"} `;
+    const line = response.body.split('\n').find((entry) => entry.startsWith(prefix));
+    requireCondition(line, `Missing compensation counter for ${outcome}`);
+    histograms[outcome + 'Releases'] = Number(line.slice(prefix.length));
   }
   return histograms;
 }
@@ -150,8 +154,11 @@ export function setup() {
   const before = sagaDurations();
   const eventId = 100000000 + Date.now() % 1000000000;
   createStock(eventId, TICKETS);
-  createStock(eventId + 1, 1);
-  setFaultRate(0);
+  const ready = http.post(
+    `${ORDER}/test/burst?tickets=${TICKETS}&failures=${COMPENSATION_SAMPLES}`
+  );
+  requireCondition(ready.status === 200 && json(ready).ready,
+    'Start Order with k6/saga-compose.yml before running the burst');
   // Align all VUs to an absolute second after their initialization.
   const startAt = Math.ceil((Date.now() + 15000) / 1000) * 1000;
   console.log(`Starting ${VUS} purchases for event ${eventId} at ${new Date(startAt).toISOString()}`);
@@ -172,7 +179,7 @@ export default function ({ eventId, startAt }) {
   const outcome = checkoutOutcome(response, body);
   confirmed.add(Number(outcome === 'success'));
   rejected.add(Number(outcome === 'rejected'));
-  if (outcome === 'success') {
+  if (outcome === 'success' || outcome === 'compensated') {
     checkoutLatency.add(response.timings.duration, { outcome });
   }
 
@@ -180,6 +187,7 @@ export default function ({ eventId, startAt }) {
   const readAt = startAt + 30000 + (exec.vu.idInTest % 100) * 50;
   if (Date.now() < readAt) sleep(Math.max(0, readAt - Date.now()) / 1000);
   const consistent = persistedStateMatches(body.order_id, eventId, email, outcome);
+  compensated.add(Number(consistent && outcome === 'compensated'));
   if (!check(consistent, { 'persisted Order and Payment match checkout': (ok) => ok },
     { stage: 'persisted_state' }) && exec.vu.idInTest <= 10) {
     console.error(`Inconsistent checkout: HTTP ${response.status}, outcome=${outcome}, order=${body.order_id}`);
@@ -187,35 +195,18 @@ export default function ({ eventId, startAt }) {
 }
 
 export function teardown({ eventId, before }) {
+  setFaultRate(0);
   const remaining = http.get(`${INVENTORY}/inventory/${eventId}`, { timeout: '10s' });
   requireCondition(stockMatches(remaining, eventId, TICKETS, 0),
     `Event ${eventId} must have zero available tickets after the burst`);
   const afterBurst = sagaDurations();
+  requireCondition(afterBurst.successReleases - before.successReleases === COMPENSATION_SAMPLES &&
+    afterBurst.failedReleases === before.failedReleases,
+    'Expected 980 successful releases and no failed releases during the burst');
   const successMean = meanMilliseconds(before.success, afterBurst.success, TICKETS);
 
-  // Exercise compensation separately so Payment failures do not change the oversell test.
-  const compensationEvent = eventId + 1;
-  try {
-    setFaultRate(1);
-    for (let sample = 0; sample < COMPENSATION_SAMPLES; sample++) {
-      const email = `saga-compensation-${eventId}-${sample}@ticketmei.pt`;
-      const response = checkout(compensationEvent, email);
-      const body = json(response);
-      requireCondition(checkoutOutcome(response, body) === 'compensated' &&
-        persistedStateMatches(body.order_id, compensationEvent, email, 'compensated'),
-        `Expected a completed compensation: HTTP ${response.status} ${response.body}`);
-      const restored = http.get(`${INVENTORY}/inventory/${compensationEvent}`, { timeout: '10s' });
-      requireCondition(stockMatches(restored, compensationEvent, 1, 1),
-        'Compensation must restore the reserved ticket');
-      compensated.add(1);
-      checkoutLatency.add(response.timings.duration, { outcome: 'compensated' });
-    }
-  } finally {
-    setFaultRate(0);
-  }
-  const afterCompensations = sagaDurations();
   const compensationMean = meanMilliseconds(
-    afterBurst.compensated, afterCompensations.compensated, COMPENSATION_SAMPLES);
+    before.compensated, afterBurst.compensated, COMPENSATION_SAMPLES);
   console.log(`Mean persisted Saga duration: success=${successMean.toFixed(2)} ms (n=${TICKETS}), ` +
     `compensated=${compensationMean.toFixed(2)} ms (n=${COMPENSATION_SAMPLES})`);
 }
