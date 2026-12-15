@@ -1,6 +1,7 @@
 import tempfile
 import unittest
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
 from datetime import datetime, timezone
 from decimal import Decimal
 from pathlib import Path
@@ -136,7 +137,7 @@ class SagaLeaseTests(unittest.TestCase):
 
         async def run():
             async with saga_lease(self.order.order_id):
-                with storage._connect() as connection:
+                with closing(storage._connect()) as connection, connection:
                     connection.execute(
                         "UPDATE saga_leases SET expires_at_ms = 0 WHERE order_id = ?",
                         (str(self.order.order_id),),

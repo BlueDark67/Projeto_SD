@@ -42,12 +42,7 @@ class ReservationRecoveryTests(unittest.IsolatedAsyncioTestCase):
         self.temp_dir.cleanup()
 
     def set_stale(self):
-        with storage._connect() as conn:
-            conn.execute(
-                "UPDATE saga_transactions SET updated_at=? WHERE order_id=?",
-                ((datetime.now(timezone.utc) - timedelta(minutes=5)).isoformat(),
-                 str(self.order.order_id)),
-            )
+        self.set_age(300)
 
     def change_state(self, new_state):
         current = SagaState(get_saga(self.order.order_id)["state"])
@@ -130,11 +125,7 @@ class ReservationRecoveryTests(unittest.IsolatedAsyncioTestCase):
         pay.assert_not_awaited()
 
     async def test_recent_order_not_recovered(self):
-        with storage._connect() as conn:
-            conn.execute(
-                "UPDATE saga_transactions SET updated_at=? WHERE order_id=?",
-                (datetime.now(timezone.utc).isoformat(), str(self.order.order_id)),
-            )
+        self.set_age(0)
         with patch("services.saga_recovery.reserve_for_saga", new_callable=AsyncMock) as reserve:
             result = await recover_interrupted_reservations()
         self.assertEqual(result["pending_found"], 0)
