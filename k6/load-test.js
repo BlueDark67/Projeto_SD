@@ -516,7 +516,9 @@ function postOrder(tags) {
       quantity: randomInt(1, 4),
       email: `k6_${randomInt(1, 100000)}@ticketmei.pt`,
     }),
-    { headers: HEADERS, tags, timeout: '30s' }
+    // Os VUs podem ficar inativos durante a abertura do circuito. Evitar
+    // reutilizar uma ligação expirada sem repetir uma compra de resultado incerto.
+    { headers: { ...HEADERS, Connection: 'close' }, tags, timeout: '30s' }
   );
 }
 
@@ -596,6 +598,8 @@ export function createOrder() {
     fallbackDuration.add(response.timings.duration, { phase });
   } else if (response.status === 503 && body.error === UNKNOWN_ERROR) {
     outcome = 'unknown';
+  } else if (!response.status) {
+    log(`Falha de transporte em POST /orders: phase=${phase} vu=${__VU} iter=${__ITER} code=${response.error_code} error=${response.error}`);
   } else if (__ITER === 0) {
     log(`Resposta inesperada: HTTP ${response.status} ${response.body}`);
   }
