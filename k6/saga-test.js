@@ -8,15 +8,13 @@ const INVENTORY = __ENV.INVENTORY_URL || 'http://inventory:8005';
 const PAYMENT = __ENV.PAYMENT_URL || 'http://payment:8004';
 const VUS = 1000;
 const TICKETS = 20;
-const COMPENSATION_SAMPLES = 3;
-const RECOVERY_SECONDS = Number(__ENV.SAGA_CB_RECOVERY_SECONDS || 15);
+const COMPENSATION_SAMPLES = VUS - TICKETS;
 const JSON_HEADERS = { 'Content-Type': 'application/json' };
 const EXPECTED_CHECKOUT = http.expectedStatuses(201, 409, 502);
 
 const confirmed = new Counter('saga_burst_confirmed');
-const notConfirmed = new Counter('saga_burst_rejected_or_compensated');
 const rejected = new Counter('saga_burst_rejected');
-const compensated = new Counter('saga_burst_compensated');
+const compensated = new Counter('saga_verified_compensations');
 const checkoutLatency = new Trend('saga_checkout_http_duration', true);
 
 export const options = {
@@ -28,13 +26,14 @@ export const options = {
       maxDuration: '3m',
     },
   },
-  teardownTimeout: '5m',
+  teardownTimeout: '15m',
   thresholds: {
     'checks{stage:burst_dispatch}': ['rate==1'],
     'checks{stage:persisted_state}': ['rate==1'],
     dropped_iterations: ['count==0'],
     saga_burst_confirmed: [`count==${TICKETS}`],
-    saga_burst_rejected_or_compensated: [`count==${VUS - TICKETS}`],
+    saga_verified_compensations: [`count==${COMPENSATION_SAMPLES}`],
+    saga_burst_rejected: [`count==${VUS - TICKETS}`],
     'saga_checkout_http_duration{outcome:success}': ['p(95)>=0'],
     'saga_checkout_http_duration{outcome:compensated}': ['p(95)>=0'],
   },
@@ -148,8 +147,6 @@ function meanMilliseconds(before, after, expectedCount) {
 }
 
 export function setup() {
-  requireCondition(Number.isFinite(RECOVERY_SECONDS) && RECOVERY_SECONDS > 0,
-    'SAGA_CB_RECOVERY_SECONDS must be positive');
   const before = sagaDurations();
   const eventId = 100000000 + Date.now() % 1000000000;
   createStock(eventId, TICKETS);
@@ -175,9 +172,7 @@ export default function ({ eventId, startAt }) {
   const outcome = checkoutOutcome(response, body);
   confirmed.add(Number(outcome === 'success'));
   rejected.add(Number(outcome === 'rejected'));
-  compensated.add(Number(outcome === 'compensated'));
-  notConfirmed.add(Number(outcome === 'rejected' || outcome === 'compensated'));
-  if (outcome === 'success' || outcome === 'compensated') {
+  if (outcome === 'success') {
     checkoutLatency.add(response.timings.duration, { outcome });
   }
 
@@ -203,7 +198,6 @@ export function teardown({ eventId, before }) {
   try {
     setFaultRate(1);
     for (let sample = 0; sample < COMPENSATION_SAMPLES; sample++) {
-      if (sample > 0) sleep(RECOVERY_SECONDS + 1);
       const email = `saga-compensation-${eventId}-${sample}@ticketmei.pt`;
       const response = checkout(compensationEvent, email);
       const body = json(response);
@@ -213,6 +207,7 @@ export function teardown({ eventId, before }) {
       const restored = http.get(`${INVENTORY}/inventory/${compensationEvent}`, { timeout: '10s' });
       requireCondition(stockMatches(restored, compensationEvent, 1, 1),
         'Compensation must restore the reserved ticket');
+      compensated.add(1);
       checkoutLatency.add(response.timings.duration, { outcome: 'compensated' });
     }
   } finally {

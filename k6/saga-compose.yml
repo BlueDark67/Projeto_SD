@@ -4,3 +4,6 @@ services:
       INVENTORY_TIMEOUT: "30"
       PAYMENT_TIMEOUT: "30"
       CB_LATENCY_THRESHOLD: "25"
+      # Let all 980 forced failures reach Payment, one attempt per order.
+      PAYMENT_MAX_ATTEMPTS: "1"
+      CB_FAILURE_THRESHOLD: "1000"

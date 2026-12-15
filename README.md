@@ -890,11 +890,13 @@ docker compose -f docker-compose.yml -f k6/saga-compose.yml up -d --wait --build
 docker compose -f docker-compose.yml -f k6/saga-compose.yml --profile testing run --rm --no-deps k6 run saga-test.js
 ```
 
-O script cria um evento com 20 bilhetes e sincroniza 1 000 VUs no mesmo segundo. Cada VU compra um bilhete diretamente no Order. Passar pelo Gateway exercitaria o rate limiter por IP. Os limiares exigem 20 respostas confirmadas e 980 rejeitadas por falta de stock ou compensadas. O teste consulta o estado persistido de cada encomenda no Order e no Payment, confirma que os 20 pagamentos bem-sucedidos correspondem às encomendas confirmadas e verifica que o Inventory termina com `available_tickets=0`.
+O script cria um evento com 20 bilhetes e sincroniza 1 000 VUs no mesmo segundo. Cada VU compra um bilhete diretamente no Order. Passar pelo Gateway exercitaria o rate limiter por IP. Os limiares exigem 20 respostas confirmadas e 980 rejeitadas por falta de stock. Uma rejeição antes da reserva não exige libertação e conta apenas como Saga abortada. O teste consulta o estado persistido de cada encomenda no Order e no Payment, confirma que os 20 pagamentos bem-sucedidos correspondem às encomendas confirmadas e verifica que o Inventory termina com `available_tickets=0`.
 
 O ficheiro `k6/saga-compose.yml` dá ao Order 30 segundos por chamada ao Inventory e ao Payment e alarga o limiar de latência do circuit breaker para 25 segundos durante este ensaio. Assim, a rajada mede a concorrência sobre o stock com margem para a fila de pedidos. O ensaio do circuit breaker usa a configuração normal do Compose.
 
-Depois da rajada, o script força três falhas de pagamento num segundo evento e verifica que cada compensação restitui o bilhete. Compara a duração média da Saga no histograma do Order e apresenta o p95 HTTP por resultado no resumo do k6. O restauro da configuração do Payment é feito no fim; o circuit breaker recupera de acordo com o seu timeout. Se o Order usar um timeout de recuperação diferente de 15 segundos, passar o mesmo valor ao k6 com `-e SAGA_CB_RECOVERY_SECONDS=<segundos>`.
+Depois da rajada, o script executa 980 compras adicionais em sequência num segundo evento com um único bilhete e força 100% de falhas no Payment. Cada compensação só conta depois de verificar a encomenda e o pagamento em estado FAILED e confirmar que o bilhete voltou a estar disponível. O teste exige exatamente 980 compensações verificadas. Compara a duração média das Sagas no Order e o p95 HTTP por resultado. A comparação inclui a diferença de carga entre as duas fases.
+
+Apenas neste ensaio, o Compose limita o pagamento a uma tentativa por compra e configura a abertura do circuito para 1 000 falhas consecutivas. Assim, as 980 compras chegam ao Payment. O script repõe a taxa de falhas a zero no fim. Recriar o Order com `docker compose up -d --wait order` antes de testar o circuit breaker na mesma stack.
 
 ### Teste de carga k6 da Parte II (circuit breaker)
 
