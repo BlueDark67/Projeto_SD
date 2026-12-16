@@ -66,11 +66,9 @@ async def create_payment(
             json=payload
         )
 
-    except httpx.RequestError:
-        payment_client_requests_total.labels(
-            status="network_error"
-        ).inc()
-
+    except httpx.RequestError as error:
+        status = "timeout" if isinstance(error, httpx.TimeoutException) else "network_error"
+        payment_client_requests_total.labels(status=status).inc()
         raise
 
     payment_client_requests_total.labels(

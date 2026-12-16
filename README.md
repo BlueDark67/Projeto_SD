@@ -536,7 +536,7 @@ O circuito tem os estados CLOSED, OPEN e HALF-OPEN. Em HALF-OPEN só passa um pe
 | `order_request_duration_seconds` | Histogram | `endpoint` |
 | `circuit_breaker_state` | Gauge | 0 = CLOSED, 1 = OPEN, 2 = HALF-OPEN |
 | `circuit_breaker_fallbacks_total` | Counter | pedidos rejeitados pelo circuito |
-| `payment_client_requests_total` | Counter | `status`; só chamadas realmente enviadas ao Payment |
+| `payment_client_requests_total` | Counter | `status` indica o código HTTP, `timeout` ou `network_error` por tentativa de `POST /payments`. Pedidos bloqueados pelo circuito não contam. |
 
 ### Payment
 
