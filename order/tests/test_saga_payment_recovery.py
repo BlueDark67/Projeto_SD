@@ -115,35 +115,33 @@ class PaymentRecoveryTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(storage.get_pending_outbox_events()), 1)
         release.assert_not_awaited()
 
-    async def test_failed_keeps_saga_pending_and_does_not_release(self):
+    async def test_failed_releases_and_fails_order(self):
         result, _, release = await self.run_recovery(
             {"return_value": self.lookup("FAILED", {**self.success_payment(), "status": "FAILED"})}
         )
 
-        self.assertEqual(result["recovered"], 0)
-        self.assertEqual(result["skipped"], 1)
-        release.assert_not_awaited()
-        self.assertEqual(self.saga_state(), SagaState.PAYMENT_UNKNOWN.value)
-        self.assertEqual(self.order_status(), OrderStatus.PENDING)
+        self.assertEqual(result["recovered"], 1)
+        release.assert_awaited_once_with(self.order.order_id)
+        self.assertEqual(self.saga_state(), SagaState.ABORTED.value)
+        self.assertEqual(self.order_status(), OrderStatus.FAILED)
         self.assertEqual(storage.get_pending_outbox_events(), [])
 
-    async def test_not_found_keeps_saga_pending_and_does_not_release(self):
+    async def test_not_found_releases_and_fails_order(self):
         result, _, release = await self.run_recovery(
             {"return_value": self.lookup("NOT_FOUND")}
         )
 
-        self.assertEqual(result["recovered"], 0)
-        self.assertEqual(result["skipped"], 1)
-        release.assert_not_awaited()
-        self.assertEqual(self.saga_state(), SagaState.PAYMENT_UNKNOWN.value)
-        self.assertEqual(self.order_status(), OrderStatus.PENDING)
+        self.assertEqual(result["recovered"], 1)
+        release.assert_awaited_once_with(self.order.order_id)
+        self.assertEqual(self.saga_state(), SagaState.ABORTED.value)
+        self.assertEqual(self.order_status(), OrderStatus.FAILED)
 
-    async def test_not_found_then_success_confirms_without_releasing(self):
+    async def test_processing_then_success_confirms_without_releasing(self):
         with patch(
             "services.saga_recovery.get_payment_status",
             new_callable=AsyncMock,
             side_effect=[
-                self.lookup("NOT_FOUND"),
+                self.lookup("PROCESSING"),
                 self.lookup("SUCCESS", self.success_payment()),
             ],
         ), patch(
@@ -234,7 +232,7 @@ class PaymentRecoveryTests(unittest.IsolatedAsyncioTestCase):
         release.assert_not_awaited()
         self.assertEqual(self.saga_state(), SagaState.PAYMENT_UNKNOWN.value)
 
-    async def test_not_found_does_not_attempt_release_even_if_inventory_unavailable(self):
+    async def test_release_failure_leaves_compensation_pending(self):
         unavailable = httpx.Response(
             503,
             json={"detail": {"code": "INVENTORY_UNAVAILABLE"}},
@@ -246,9 +244,8 @@ class PaymentRecoveryTests(unittest.IsolatedAsyncioTestCase):
             release_result=unavailable,
         )
 
-        self.assertEqual(result["recovered"], 0)
-        self.assertEqual(result["skipped"], 1)
-        self.assertEqual(self.saga_state(), SagaState.PAYMENT_UNKNOWN.value)
+        self.assertEqual(result["failed"], 1)
+        self.assertEqual(self.saga_state(), SagaState.COMPENSATION_PENDING.value)
         self.assertEqual(self.order_status(), OrderStatus.PENDING)
 
     async def test_never_posts_a_payment(self):
