@@ -17,6 +17,8 @@ spec:
           image: grafana/k6:0.54.0
           args: ["run", "--quiet", "-e", "SUITE=all", "/scripts/load-test.js"]
           env:
+            - name: LOCAL_TEST_EVENTS
+              value: "true"
             - name: ORDER_URL
               value: http://order:8002
           volumeMounts:

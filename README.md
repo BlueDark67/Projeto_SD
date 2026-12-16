@@ -471,7 +471,7 @@ Cada evento tem `id`, `name`, `venue_type`, `venue`, `description`, `city`, `dat
 Os eventos são lidos de `data/events.json` no arranque e mantidos em memória:
 
 - **Docker Compose:** se o ficheiro não existir ou tiver menos de 20 eventos válidos, um seeder gera 100 eventos fictícios com Faker. O ficheiro gerado não é versionado e cada contentor novo gera os seus próprios dados.
-- **Kubernetes:** a ConfigMap `catalog-events` monta um conjunto fixo de 100 eventos, partilhado pelas duas réplicas. Para atualizar os dados, aplique a ConfigMap e reinicie o Deployment (montagens com `subPath` não são atualizadas automaticamente).
+- **Kubernetes:** a ConfigMap `catalog-events` monta um conjunto fixo de 100 eventos e, no cluster local, 50 eventos adicionais para k6, partilhado pelas duas réplicas. Para atualizar os dados, aplique a ConfigMap e reinicie o Deployment (montagens com `subPath` não são atualizadas automaticamente).
 
 O código segue uma organização em camadas: `controller/`, `services/`, `repositories/`, `model/`, `factories/`, `seeds/` e `monitoring/`.
 
@@ -865,11 +865,10 @@ Cada teste define a carga, as verificações e os limiares no respetivo ficheiro
 | [circuit-breaker.js](./k6/circuit-breaker.js) | Compras, injeção de falhas e recuperação do Payment |
 | [saga.js](./k6/saga.js) | 1 000 compras concorrentes com 20 bilhetes num ambiente de teste |
 
-Para executar um teste individual com a stack de teste do Compose pronta, indicar o ficheiro. No Kubernetes local, usar o nome sem a extensão. A [Saga](#teste-de-carga-k6-da-fase-2-saga) requer stock novo e ausência de outras compras.
+Para executar um teste individual, indicar o ficheiro no Compose ou no [Job do Kubernetes local](k6/job.yaml). A [Saga](#teste-de-carga-k6-da-fase-2-saga) requer stock novo e ausência de outras compras.
 
 ```powershell
 docker compose --profile testing run --rm k6 run rate-limit.js
-python k6/run-cluster.py --test rate-limit
 ```
 
 [load-test.js](./k6/load-test.js) coordena os horários e as suites usadas pela CI. A variável `SUITE` escolhe o que corre.
@@ -879,9 +878,9 @@ python k6/run-cluster.py --test rate-limit
 | `all` (omissão) | Parte I, Saga e Circuit Breaker | cerca de 12 min |
 | `part1` | `events`, `orders`, `rate_limit`, `queue_burst` | cerca de 6 min 30 s |
 | `resilience` | `cb_orders` e `cb_chaos` (circuit breaker) | cerca de 5 min |
-| `saga` | `purchase_burst` (1 000 VUs, ambiente isolado) | cerca de 1 min |
+| `saga` | `purchase_burst` (1 000 VUs, sem compras externas) | cerca de 1 min |
 
-Na suite `all`, o k6 verifica primeiro uma compra de referência, prepara o evento 100 e lança a Saga em paralelo com as consultas de eventos. Aos 215 s verifica as compensações e repõe o Payment. As compras da Parte I começam aos 270 s e o Circuit Breaker aos 400 s. A CI usa este mesmo perfil antes da publicação das imagens.
+Na suite `all`, o k6 verifica primeiro uma compra de referência, prepara o evento da Saga e lança a Saga em paralelo com as consultas de eventos. Aos 215 s verifica as compensações e repõe o Payment. As compras da Parte I começam aos 270 s e o Circuit Breaker aos 400 s. A CI usa este mesmo perfil antes da publicação das imagens.
 
 ### Execução no Compose e na CI
 
@@ -897,28 +896,34 @@ Em Bash, definir `export INVENTORY_MIN_TICKETS=20000`. O Compose também aceita 
 
 ### Teste de carga no Kubernetes local
 
-O [Job](k6/job.yaml) executa a mesma imagem k6 e os mesmos ficheiros JavaScript no cluster local ou global. [run-cluster.py](k6/run-cluster.py) prepara a infraestrutura, monta os scripts num ConfigMap, acompanha o Job e propaga o código de saída. Requer Python 3, PyYAML e kubectl.
+O [Job](k6/job.yaml) usa os serviços, o Prometheus e o Grafana existentes em `ticketmei`. O Kustomize integrado no kubectl monta os scripts num ConfigMap e adiciona duas NetworkPolicies para permitir ao k6 aceder ao Inventory e ao Payment.
+
+**Antes da primeira execução**, sincronizar `k8s/` pelo Argo CD e aguardar que as duas réplicas do Catalog tenham os eventos de teste. Se a instalação for manual, aplicar a atualização uma vez nos clusters existentes.
 
 ```powershell
-python -m pip install PyYAML
-python k6/run-cluster.py --suite all
-python k6/run-cluster.py --suite saga
-python k6/run-cluster.py --context NOME_DO_CONTEXTO_GLOBAL --suite all
+kubectl --context docker-desktop apply -f k8s/catalog/events-configmap.yaml -f k8s/catalog/deployment.yaml
+kubectl --context docker-desktop -n ticketmei rollout status deployment/catalog
 ```
 
-Cada comando cria uma stack temporária num namespace novo com as imagens de `k8s/`. O contexto predefinido é `docker-desktop`. No global é necessário ter autorização para criar e remover namespaces, capacidade para a stack e acesso às imagens. A execução é independente do namespace partilhado `grupo05`. Só as políticas temporárias permitem que o Job aceda a Payment e Inventory.
+**Reservar uma janela sem outras compras.** A suite completa configura recusas e atrasos no Payment partilhado. As encomendas, pagamentos e notificações permanecem na aplicação. Se o Job for interrompido durante as falhas, repor o Payment com `POST /payments/configure-faults?declines=0` e o corpo `{"error_rate":0,"delay_seconds":0}` antes de retomar o tráfego.
 
-Antes de a CI publicar as novas imagens do Order e Payment, usar no Docker Desktop as imagens construídas com o código atual.
+Na raiz do repositório, executar a suite completa e verificar se o Job termina com `1/1` em `COMPLETIONS`.
 
 ```powershell
-docker build -t ticketmei-verify-order:local order
-docker build -t ticketmei-verify-payment:local payment
-python k6/run-cluster.py --order-image ticketmei-verify-order:local --payment-image ticketmei-verify-payment:local
+kubectl --context docker-desktop apply -k k6/
+kubectl --context docker-desktop -n ticketmei logs -f job/k6 --pod-running-timeout=240s
+kubectl --context docker-desktop -n ticketmei get job k6
 ```
 
-O ensaio usa bases de dados e filas próprias. Cada evento começa com pelo menos 20 000 bilhetes para evitar esgotar os eventos 1–20 durante a carga. Os dados e limites do Gateway da aplicação normal permanecem intactos. O script devolve o código de saída do k6 e remove o namespace temporário no fim, incluindo em caso de falha dos limiares.
+Após consultar os resultados, remover apenas o Job, o ConfigMap e as duas políticas de teste. Fazer esta limpeza antes de alterar os scripts ou repetir o ensaio, pois aplicar novamente um Job concluído não o reinicia.
 
-Para acompanhar as métricas, copiar o comando `kubectl ... port-forward svc/grafana 3300:3000` apresentado pelo script para outro terminal e abrir [Grafana do ensaio](http://localhost:3300) enquanto o teste decorre. O Prometheus temporário recolhe métricas dos serviços e da fila. As métricas de nós do cAdvisor exigem permissões de cluster e ficam fora deste ambiente.
+```powershell
+kubectl --context docker-desktop delete -k k6/
+```
+
+Para escolher outra suite, alterar `SUITE=all` nos argumentos de [job.yaml](k6/job.yaml) antes de aplicar. Para um teste individual, substituir `/scripts/load-test.js` por exemplo por `/scripts/rate-limit.js`.
+
+O Job define `LOCAL_TEST_EVENTS=true`. As compras de carga usam os eventos 101–120, com 200 000 bilhetes cada e um mínimo de 20 000 disponíveis no início. A Saga escolhe o primeiro evento `k6 Saga` com os 20 bilhetes livres (121–150). O k6 inicializa apenas stock em falta e preserva as reservas anteriores. Há 30 execuções da Saga por catálogo novo. Quando se esgotarem, acrescentar eventos com nomes `k6 Saga <id>`, IDs novos e 20 bilhetes ao ConfigMap do Catalog e atualizar a anotação `ticketmei/catalog-version` para recarregar os dados.
 
 No período normal e após recuperação, o teste exige mais de 99% de confirmações. Na transição, durante a degradação e na margem de recuperação, aceita também os dois erros 503 previstos pelo Order para circuito aberto e resultado de pagamento incerto. Um 503 com outra mensagem continua a falhar em `orders_unexpected`. Os contadores `orders_insufficient_stock` e `orders_transport_failures` ajudam a distinguir falta de stock e falhas de transporte.
 
@@ -926,14 +931,13 @@ No período normal e após recuperação, o teste exige mais de 99% de confirma�
 
 ### Teste de carga k6 da Fase 2 (Saga)
 
-Com uma stack de teste nova, escolher um dos comandos equivalentes para executar apenas a Saga.
+No Kubernetes local, definir `SUITE=saga` no Job. No Compose, executar o comando seguinte com uma stack nova.
 
 ```powershell
 docker compose --profile testing run --rm k6 run -e SUITE=saga load-test.js
-python k6/run-cluster.py --suite saga
 ```
 
-O [teste](./k6/saga.js) configura 20 bilhetes para o evento 100 e pede ao Payment 980 recusas definitivas através de `POST /payments/configure-faults?declines=980`. O teste usa uma réplica e um processo por serviço. Cada recusa é persistida com estado FAILED e devolve 422 ao Order. O Order executa a compensação e responde 502 ao cliente. O Circuit Breaker e os retries mantêm a configuração normal para falhas técnicas.
+O [teste](./k6/saga.js) usa 20 bilhetes do evento 100 no Compose e na CI ou de um evento dedicado no Kubernetes local e pede ao Payment 980 recusas definitivas através de `POST /payments/configure-faults?declines=980`. O teste usa uma réplica e um processo por serviço. Cada recusa é persistida com estado FAILED e devolve 422 ao Order. O Order executa a compensação e responde 502 ao cliente. O Circuit Breaker e os retries mantêm a configuração normal para falhas técnicas.
 
 Os 1 000 VUs lançam uma compra cada no mesmo segundo diretamente ao Order. O Order admite até `MAX_CHECKOUTS_PER_EVENT` compras em curso por evento e processo (20 por omissão), mantendo a vaga até terminar o checkout. A limitação distribui a carga e permite reutilizar os bilhetes libertados. O Inventory garante a reserva atómica. O perfil é determinístico e mede a compensação sob falhas controladas.
 

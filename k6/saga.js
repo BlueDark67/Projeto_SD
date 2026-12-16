@@ -1,6 +1,7 @@
 import http from 'k6/http';
 import { check, sleep } from 'k6';
 import exec from 'k6/execution';
+import { sagaEventId } from './stock.js';
 import { Counter, Trend } from 'k6/metrics';
 import { ORDER_URL, PAYMENT_URL, HEADERS, NORMAL, readJson, configureFaults } from './common.js';
 
@@ -134,12 +135,11 @@ function meanMilliseconds(before, after, expectedCount) {
 
 export function setup() {
   const before = sagaDurations();
-  // The other load scenarios only buy tickets for events 1–20.
-  const eventId = 100;
+  const eventId = sagaEventId(TICKETS);
   const event = http.get(`${CATALOG_URL}/events/${eventId}`);
   const price = Number(readJson(event).base_price);
   requireCondition(event.status === 200 && price > 0, 'Missing Catalog price');
-  createStock(eventId, TICKETS);
+  if (__ENV.LOCAL_TEST_EVENTS !== 'true') createStock(eventId, TICKETS);
   requireCondition(configureFaults(NORMAL, COMPENSATION_SAMPLES), 'Failed to configure declines');
   // Align all VUs to an absolute second after their initialization.
   const startAt = Math.ceil((Date.now() + 15000) / 1000) * 1000;

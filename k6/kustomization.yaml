@@ -1,0 +1,18 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: ticketmei
+resources:
+  - job.yaml
+  - networkpolicy.yaml
+configMapGenerator:
+  - name: k6-script
+    files:
+      - load-test.js
+      - common.js
+      - stock.js
+      - events.js
+      - orders.js
+      - rate-limit.js
+      - queue-burst.js
+      - circuit-breaker.js
+      - saga.js

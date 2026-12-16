@@ -6,6 +6,7 @@ import * as queueTest from './queue-burst.js';
 import * as circuit from './circuit-breaker.js';
 import * as saga from './saga.js';
 import { log } from './common.js';
+import { prepareLoad } from './stock.js';
 import { Counter } from 'k6/metrics';
 
 const SUITES = ['all', 'part1', 'resilience', 'saga'];
@@ -68,6 +69,7 @@ export function verifySaga(data) {
 export function setup() {
   log(`SUITE=${SUITE}`);
   if (RUN_RESILIENCE) circuit.setup();
+  else if (RUN_PART1) prepareLoad();
   if (RUN_SAGA) return saga.setup();
 }
 

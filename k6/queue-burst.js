@@ -1,6 +1,9 @@
 import http from 'k6/http';
+import { loadEventId, prepareLoad } from './stock.js';
 import { check } from 'k6';
 import { ORDER_URL, HEADERS, ERROR_RATIO, expectedError, randomInt, part1Options } from './common.js';
+
+export const setup = prepareLoad;
 
 export const options = part1Options('queue_burst', {
   executor: 'constant-arrival-rate',
@@ -37,7 +40,7 @@ export function queueBurst() {
 
   // Criar uma compra valida.
   const order = {
-    event_id: randomInt(1, 20),
+    event_id: loadEventId(),
     quantity: randomInt(1, 4),
     email: `queue${__VU}_${__ITER}@ticketmei.pt`,
   };

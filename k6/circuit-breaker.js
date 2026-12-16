@@ -1,4 +1,5 @@
 import http from 'k6/http';
+import { loadEventId, prepareLoad } from './stock.js';
 import { check, sleep } from 'k6';
 import exec from 'k6/execution';
 import { Counter, Trend } from 'k6/metrics';
@@ -136,7 +137,7 @@ function postOrder(tags, injectingFault = false) {
   return http.post(
     `${ORDER_URL}/orders`,
     JSON.stringify({
-      event_id: randomInt(1, 20),
+      event_id: loadEventId(),
       quantity: randomInt(1, 4),
       email: `k6_${randomInt(1, 100000)}@ticketmei.pt`,
     }),
@@ -150,6 +151,7 @@ function postOrder(tags, injectingFault = false) {
 }
 
 export function setup() {
+  prepareLoad();
   if (!configureFaults(NORMAL)) {
     exec.test.abort(`Nao foi possivel repor o Payment em ${PAYMENT_URL}`);
   }

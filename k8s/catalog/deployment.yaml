@@ -13,6 +13,8 @@ spec:
       labels:
         app: catalog
       annotations:
+        # Reload the subPath mount when deploying the local test events.
+        ticketmei/catalog-version: "2"
         prometheus.io/scrape: "true"
         prometheus.io/port: "8001"
         prometheus.io/path: /metrics

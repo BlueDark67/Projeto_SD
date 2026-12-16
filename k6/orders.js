@@ -1,4 +1,5 @@
 import http from 'k6/http';
+import { loadEventId, prepareLoad } from './stock.js';
 import { check, sleep } from 'k6';
 import { BASE_URL, HEADERS, ERROR_RATIO, expectedError, randomInt, part1Options } from './common.js';
 
@@ -10,6 +11,8 @@ const ERROR_EVERY =
     ? Math.round(1 / ERROR_RATIO)
     : 0;
 let lookups = 0;
+
+export const setup = prepareLoad;
 
 export const options = part1Options('orders', {
   executor: 'constant-vus',
@@ -25,7 +28,7 @@ export const options = part1Options('orders', {
 export function orders() {
   // 1) Criar compra valida.
   const order = {
-    event_id: randomInt(1, 20),
+    event_id: loadEventId(),
     quantity: randomInt(1, 4),
     email: `user${__VU}_${__ITER}@ticketmei.pt`,
   };
