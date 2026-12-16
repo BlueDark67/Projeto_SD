@@ -376,7 +376,7 @@ async def recover_unknown_payments() -> dict:
     consultando o Payment com GET, sem nunca repetir o POST /payments.
 
       SUCCESS            -> COMPLETED + OrderCreated no outbox
-      FAILED / NOT_FOUND -> mantem pendente (nao garante ausencia de cobranca)
+      FAILED / NOT_FOUND -> compensar (release) -> ABORTED, Order FAILED
       PROCESSING / erro  -> mantem o estado e volta a tentar
 
     So age depois da carencia SAGA_RESERVATION_RECOVERY_GRACE_SECONDS,
@@ -418,19 +418,21 @@ async def recover_unknown_payments() -> dict:
                     complete_saga_with_outbox(order, expected_state=state)
                     resolved += 1
                     logger.info("Payment confirmed by lookup for %s", order_id)
-                elif status in ("FAILED", "NOT_FOUND", "PROCESSING"):
-                    # FAILED pode representar apenas uma tentativa falhada;
-                    # NOT_FOUND nao exclui uma chamada ainda em curso noutro
-                    # processo. Nenhum destes estados prova que seja seguro
-                    # libertar a reserva enquanto um pagamento pode concluir.
-                    # Manter a Saga pendente para nova consulta / intervencao.
-                    skipped += 1
-                    logger.warning(
-                        "Payment lookup %s for %s: keeping Saga %s pending",
-                        status,
+                elif status in ("FAILED", "NOT_FOUND"):
+                    # O lookup devolve PROCESSING enquanto um POST segura o lock da
+                    # order e so atuamos apos a carencia (> tempo maximo da chamada)
+                    # sob lease: nenhuma cobranca pode ainda chegar. Seguro libertar.
+                    transition_saga(
                         order_id,
-                        state.value,
+                        state,
+                        SagaState.COMPENSATION_PENDING,
+                        f"Payment lookup: {status}",
                     )
+                    await compensate_saga(order)
+                    resolved += 1
+                    logger.info("Payment %s by lookup, released %s", status, order_id)
+                elif status == "PROCESSING":
+                    skipped += 1
                 else:
                     failed += 1
 
