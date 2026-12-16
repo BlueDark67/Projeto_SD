@@ -259,6 +259,17 @@ def test_catalog_error_before_reservation(client, order_data, status, body, expe
     assert not storage.get_all_orders()
 
 
+def test_catalog_timeout_is_logged_with_cause(client, order_data, caplog):
+    app.state.catalog.get.side_effect = httpx.ReadTimeout("slow")
+    with patch("main.reserve_for_saga") as reserve, caplog.at_level("WARNING", logger="main"):
+        response = client.post("/orders", json=order_data)
+
+    assert response.status_code == 503
+    assert response.json() == {"detail": "Catalog unavailable"}
+    reserve.assert_not_awaited()
+    assert "Catalog lookup failed for event 1: ReadTimeout" in caplog.text
+
+
 def test_endpoint_insufficient_stock(client, order_data):
 
     unavailable = inventory_response(

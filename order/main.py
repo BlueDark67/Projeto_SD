@@ -167,6 +167,7 @@ async def get_ticket_price(event_id: int) -> Decimal:
         response.raise_for_status()
         return CatalogEvent.model_validate_json(response.content).base_price
     except httpx.HTTPError as error:
+        logger.warning("Catalog lookup failed for event %s: %s", event_id, type(error).__name__)
         raise HTTPException(status_code=503, detail="Catalog unavailable") from error
     except ValueError as error:
         raise HTTPException(status_code=502, detail="Invalid event price") from error
