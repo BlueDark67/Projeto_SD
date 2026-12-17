@@ -93,7 +93,7 @@ class PaymentRecoveryTests(unittest.IsolatedAsyncioTestCase):
 
     async def run_recovery(self, lookup_result, release_result=None):
         with patch(
-            "services.saga_recovery.get_payment_status",
+            "services.saga_orchestrator.cancel_payment",
             new_callable=AsyncMock,
             **lookup_result,
         ) as get_status, patch(
@@ -115,20 +115,18 @@ class PaymentRecoveryTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(storage.get_pending_outbox_events()), 1)
         release.assert_not_awaited()
 
-    async def test_failed_releases_and_fails_order(self):
-        result, _, release = await self.run_recovery(
-            {"return_value": self.lookup("FAILED", {**self.success_payment(), "status": "FAILED"})}
-        )
+    async def test_unsealed_status_never_releases(self):
+        for status in ("FAILED", "NOT_FOUND", "PROCESSING"):
+            result, _, release = await self.run_recovery(
+                {"return_value": self.lookup(status)}
+            )
+            self.assertEqual(result["failed"], 1)
+            release.assert_not_awaited()
+            self.assertEqual(self.saga_state(), SagaState.PAYMENT_UNKNOWN.value)
 
-        self.assertEqual(result["recovered"], 1)
-        release.assert_awaited_once_with(self.order.order_id)
-        self.assertEqual(self.saga_state(), SagaState.ABORTED.value)
-        self.assertEqual(self.order_status(), OrderStatus.FAILED)
-        self.assertEqual(storage.get_pending_outbox_events(), [])
-
-    async def test_not_found_releases_and_fails_order(self):
+    async def test_cancelled_releases_and_fails_order(self):
         result, _, release = await self.run_recovery(
-            {"return_value": self.lookup("NOT_FOUND")}
+            {"return_value": self.lookup("CANCELLED")}
         )
 
         self.assertEqual(result["recovered"], 1)
@@ -138,7 +136,7 @@ class PaymentRecoveryTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_processing_then_success_confirms_without_releasing(self):
         with patch(
-            "services.saga_recovery.get_payment_status",
+            "services.saga_orchestrator.cancel_payment",
             new_callable=AsyncMock,
             side_effect=[
                 self.lookup("PROCESSING"),
@@ -151,7 +149,7 @@ class PaymentRecoveryTests(unittest.IsolatedAsyncioTestCase):
             first = await recover_unknown_payments()
             second = await recover_unknown_payments()
 
-        self.assertEqual(first["skipped"], 1)
+        self.assertEqual(first["failed"], 1)
         self.assertEqual(second["recovered"], 1)
         self.assertEqual(self.saga_state(), SagaState.COMPLETED.value)
         self.assertEqual(self.order_status(), OrderStatus.CONFIRMED)
@@ -178,7 +176,7 @@ class PaymentRecoveryTests(unittest.IsolatedAsyncioTestCase):
         )
 
         self.assertEqual(result["recovered"], 0)
-        self.assertEqual(result["skipped"], 1)
+        self.assertEqual(result["failed"], 1)
         release.assert_not_awaited()
         self.assertEqual(self.saga_state(), SagaState.PAYMENT_UNKNOWN.value)
         self.assertEqual(self.order_status(), OrderStatus.PENDING)
@@ -194,7 +192,7 @@ class PaymentRecoveryTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_http_error_keeps_state_without_release(self):
         result, _, release = await self.run_recovery(
-            {"return_value": self.lookup("NOT_FOUND", code=500)}
+            {"return_value": self.lookup("CANCELLED", code=500)}
         )
 
         self.assertEqual(result["failed"], 1)
@@ -213,7 +211,7 @@ class PaymentRecoveryTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_lookup_for_another_order_is_not_trusted(self):
         result, _, release = await self.run_recovery(
-            {"return_value": self.lookup("NOT_FOUND", order_id=uuid4())}
+            {"return_value": self.lookup("CANCELLED", order_id=uuid4())}
         )
 
         self.assertEqual(result["failed"], 1)
@@ -224,7 +222,7 @@ class PaymentRecoveryTests(unittest.IsolatedAsyncioTestCase):
         self.set_age(1)
 
         result, get_status, release = await self.run_recovery(
-            {"return_value": self.lookup("NOT_FOUND")}
+            {"return_value": self.lookup("CANCELLED")}
         )
 
         self.assertEqual(result["pending_found"], 0)
@@ -240,7 +238,7 @@ class PaymentRecoveryTests(unittest.IsolatedAsyncioTestCase):
         )
 
         result, _, _ = await self.run_recovery(
-            {"return_value": self.lookup("NOT_FOUND")},
+            {"return_value": self.lookup("CANCELLED")},
             release_result=unavailable,
         )
 
@@ -254,7 +252,7 @@ class PaymentRecoveryTests(unittest.IsolatedAsyncioTestCase):
         ) as create, patch(
             "clients.payment_service.create_payment", new_callable=AsyncMock,
         ) as create_via_service:
-            await self.run_recovery({"return_value": self.lookup("NOT_FOUND")})
+            await self.run_recovery({"return_value": self.lookup("CANCELLED")})
 
         create.assert_not_awaited()
         create_via_service.assert_not_awaited()

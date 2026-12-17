@@ -80,6 +80,7 @@ class Payment(BaseModel):
 
 
 class PaymentLookupStatus(str, Enum):
+    CANCELLED = "CANCELLED"
     SUCCESS = "SUCCESS"
     FAILED = "FAILED"
     PROCESSING = "PROCESSING"

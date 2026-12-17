@@ -9,9 +9,9 @@ from uuid import UUID
 from services.saga_orchestrator import (
     InventoryCompensationPending,
     compensate_saga,
+    resolve_payment,
 )
 from services.saga_leases import saga_lease, SagaLeaseUnavailable
-from clients.payment_client import get_payment_status
 from services.saga_storage import (
     complete_saga_with_outbox,
     get_pending_compensations,
@@ -116,7 +116,7 @@ async def saga_compensation_recovery_worker() -> None:
       10 segundos
 
     Tambem retoma reservas interrompidas e reconcilia
-    pagamentos desconhecidos (consulta GET, sem repetir cobrancas).
+    pagamentos desconhecidos (cancelamento idempotente, sem repetir cobrancas).
     """
 
     if RECOVERY_INTERVAL_SECONDS <= 0:
@@ -326,61 +326,14 @@ _UNRESOLVED_PAYMENT_STATES = frozenset({
 })
 
 
-async def _lookup_payment_status(order) -> str | None:
-    """
-    Devolve SUCCESS, FAILED, PROCESSING ou NOT_FOUND, ou None se a
-    resposta nao for fiavel (rede, HTTP != 200, corpo inesperado,
-    SUCCESS que nao corresponde a esta compra).
-    """
-    try:
-        response = await get_payment_status(order.order_id)
-    except httpx.RequestError as error:
-        logger.warning("Payment lookup unavailable for %s: %s", order.order_id, error)
-        return None
-
-    if response.status_code != 200:
-        logger.warning(
-            "Payment lookup HTTP %s for %s", response.status_code, order.order_id,
-        )
-        return None
-
-    try:
-        body = response.json()
-    except ValueError:
-        return None
-
-    if not isinstance(body, dict) or body.get("order_id") != str(order.order_id):
-        return None
-
-    status = body.get("status")
-    if status == "SUCCESS":
-        payment = body.get("payment")
-        if (
-            not isinstance(payment, dict)
-            or payment.get("status") != "SUCCESS"
-            or payment.get("order_id") != str(order.order_id)
-            or payment.get("amount") != f"{order.total_amount:.2f}"
-        ):
-            return None
-        return status
-
-    if status in ("FAILED", "PROCESSING", "NOT_FOUND"):
-        return status
-
-    return None
-
-
 async def recover_unknown_payments() -> dict:
     """
     Resolve Sagas em PAYMENT_UNKNOWN (ou PAYMENT_PENDING apos um reinicio)
-    consultando o Payment com GET, sem nunca repetir o POST /payments.
+    pedindo cancelamento ao Payment, sem nunca repetir o POST /payments.
 
-      SUCCESS            -> COMPLETED + OrderCreated no outbox
-      FAILED / NOT_FOUND -> compensar (release) -> ABORTED, Order FAILED
-      PROCESSING / erro  -> mantem o estado e volta a tentar
-
-    So age depois da carencia SAGA_RESERVATION_RECOVERY_GRACE_SECONDS,
-    maior que o tempo maximo de uma chamada ao Payment com retries.
+      SUCCESS   -> COMPLETED + OrderCreated no outbox
+      CANCELLED -> compensar (release) -> ABORTED, Order FAILED
+      erro      -> mantem o estado e volta a tentar
     """
     now = datetime.now(timezone.utc)
     candidates = [
@@ -412,27 +365,22 @@ async def recover_unknown_payments() -> dict:
                     continue
 
                 state = SagaState(current["state"])
-                status = await _lookup_payment_status(order)
+                status = await resolve_payment(order)
 
                 if status == "SUCCESS":
                     complete_saga_with_outbox(order, expected_state=state)
                     resolved += 1
-                    logger.info("Payment confirmed by lookup for %s", order_id)
-                elif status in ("FAILED", "NOT_FOUND"):
-                    # O lookup devolve PROCESSING enquanto um POST segura o lock da
-                    # order e so atuamos apos a carencia (> tempo maximo da chamada)
-                    # sob lease: nenhuma cobranca pode ainda chegar. Seguro libertar.
+                    logger.info("Payment confirmed during cancellation for %s", order_id)
+                elif status == "CANCELLED":
                     transition_saga(
                         order_id,
                         state,
                         SagaState.COMPENSATION_PENDING,
-                        f"Payment lookup: {status}",
+                        f"Payment decision: {status}",
                     )
                     await compensate_saga(order)
                     resolved += 1
-                    logger.info("Payment %s by lookup, released %s", status, order_id)
-                elif status == "PROCESSING":
-                    skipped += 1
+                    logger.info("Payment %s during cancellation, released %s", status, order_id)
                 else:
                     failed += 1
 

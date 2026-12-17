@@ -31,6 +31,36 @@ class LookupHttpTests(unittest.TestCase):
     def lookup(self, order_id=None):
         return self.client.get(f"/payments/orders/{order_id or self.request['order_id']}")
 
+    def cancel(self):
+        response = self.client.post(f"/payments/orders/{self.request['order_id']}/cancel")
+        self.assertEqual(response.status_code, 200)
+        return response.json()
+
+    def test_cancel_before_first_charge_survives_restart(self):
+        expected = {"order_id": self.request["order_id"], "status": "CANCELLED", "payment": None}
+        self.assertEqual(self.cancel(), expected)
+        self.assertEqual(self.cancel(), expected)
+        with TestClient(create_app(self.path)) as restarted:
+            late = restarted.post("/payments", json=self.request)
+        self.assertEqual(late.status_code, 409)
+        self.assertEqual(late.json()["detail"]["code"], "PAYMENT_CANCELLED")
+        self.assertEqual(self.count("payment_attempts"), 0)
+
+    def test_committed_charge_wins_over_cancellation(self):
+        paid = self.client.post("/payments", json=self.request)
+        self.assertEqual(self.cancel(), {
+            "order_id": self.request["order_id"], "status": "SUCCESS", "payment": paid.json(),
+        })
+        self.assertEqual(self.count("payment_cancellations"), 0)
+
+    def test_cancel_after_failed_attempt_blocks_late_retry(self):
+        self.client.post("/payments/configure-faults", json={"error_rate": 1, "delay_seconds": 0})
+        self.assertEqual(self.client.post("/payments", json=self.request).status_code, 500)
+        self.assertEqual(self.cancel()["status"], "CANCELLED")
+        self.client.post("/payments/configure-faults", json={"error_rate": 0, "delay_seconds": 0})
+        self.assertEqual(self.client.post("/payments", json=self.request).status_code, 409)
+        self.assertEqual(self.count("payment_attempts"), 1)
+
     def test_unknown_order_is_not_found_and_creates_nothing(self):
         response = self.lookup()
         self.assertEqual(response.status_code, 200)
@@ -123,6 +153,18 @@ class LookupProcessingTests(unittest.IsolatedAsyncioTestCase):
         after = await self.service.lookup(self.request.order_id)
         self.assertEqual(after.status, PaymentLookupStatus.SUCCESS)
         self.assertEqual(self.service.order_locks._entries, {})
+
+    async def test_cancel_while_charge_is_in_flight(self):
+        transport = httpx.ASGITransport(app=self.app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://payment") as client:
+            task = asyncio.create_task(client.post("/payments", json=self.request.model_dump(mode="json")))
+            await asyncio.wait_for(self.entered.wait(), 3)
+            decision = await client.post(f"/payments/orders/{self.request.order_id}/cancel")
+            self.release.set()
+            late = await task
+        self.assertEqual(decision.json()["status"], "CANCELLED")
+        self.assertEqual(late.status_code, 409)
+        self.assertIsNone(self.service.repository.get_success(self.request.order_id))
 
     async def test_lookup_over_asgi_while_processing(self):
         transport = httpx.ASGITransport(app=self.app)

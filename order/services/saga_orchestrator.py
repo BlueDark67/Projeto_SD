@@ -6,6 +6,7 @@ from clients.inventory_client import (
     release_inventory,
     reserve_inventory,
 )
+from clients.payment_client import cancel_payment
 from clients.payment_service import (
     PaymentFailedError,
     TemporaryPaymentError,
@@ -403,6 +404,58 @@ def _mark_payment_unknown(
         )
 
 
+async def resolve_payment(order: OrderResponse) -> str | None:
+    """Only a persistent cancellation allows us to release a possibly paid order."""
+    try:
+        response = await cancel_payment(order.order_id)
+    except httpx.RequestError as error:
+        logger.warning("Payment cancellation unavailable for %s: %s", order.order_id, error)
+        return None
+
+    if response.status_code != 200:
+        logger.warning(
+            "Payment cancellation HTTP %s for %s", response.status_code, order.order_id,
+        )
+        return None
+
+    try:
+        body = response.json()
+    except ValueError:
+        return None
+
+    if not isinstance(body, dict) or body.get("order_id") != str(order.order_id):
+        return None
+
+    status = body.get("status")
+    if status == "SUCCESS":
+        payment = body.get("payment")
+        if (
+            not isinstance(payment, dict)
+            or payment.get("status") != "SUCCESS"
+            or payment.get("order_id") != str(order.order_id)
+            or payment.get("amount") != f"{order.total_amount:.2f}"
+        ):
+            return None
+        return status
+
+    if status == "CANCELLED" and body.get("payment") is None:
+        return status
+
+    return None
+
+
+async def _resolve_rejection(order: OrderResponse, reason: str) -> None:
+    decision = await resolve_payment(order)
+    if decision == "SUCCESS":
+        complete_saga_with_outbox(order, expected_state=SagaState.PAYMENT_PENDING)
+        return
+    if decision != "CANCELLED":
+        _mark_payment_unknown(order, "Payment cancellation unconfirmed")
+        raise PaymentResultUnknown("Payment cancellation unconfirmed")
+    await _compensate_after_payment(order, reason)
+    raise PaymentRejected(reason)
+
+
 async def _compensate_after_payment(
     order: OrderResponse,
     reason: str,
@@ -494,16 +547,7 @@ async def process_payment_for_saga(
         ) from error
 
     except PaymentFailedError:
-        # O Payment gravou FAILED e processa um pedido de cada vez
-        # por order_id: depois da ultima tentativa nao houve cobranca.
-        await _compensate_after_payment(
-            order,
-            "Payment recorded FAILED",
-        )
-
-        raise PaymentRejected(
-            "Payment failed"
-        )
+        return await _resolve_rejection(order, "Payment recorded FAILED")
 
     except (
         TemporaryPaymentError,
@@ -556,16 +600,7 @@ async def process_payment_for_saga(
         )
 
     if response.status_code == 422:
-        # HTTP 422 deve garantir que nao ocorreu
-        # nenhuma cobranca antes de compensar.
-        await _compensate_after_payment(
-            order,
-            "Payment rejected request",
-        )
-
-        raise PaymentRejected(
-            "Payment rejected request"
-        )
+        return await _resolve_rejection(order, "Payment rejected request")
 
     _mark_payment_unknown(
         order,

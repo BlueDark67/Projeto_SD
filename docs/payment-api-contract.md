@@ -236,7 +236,20 @@ Responde sempre `200` com um corpo `{"order_id", "status", "payment"}`:
 
 - `order_id` que não seja UUID: `422`. Erro de armazenamento: `500` com `{"detail": "Payment storage unavailable"}`.
 - `SUCCESS` tem prioridade sobre `PROCESSING`: se já há sucesso, os pedidos em espera vão devolvê-lo sem nova cobrança.
-- `PROCESSING` só é fiável com uma réplica e um processo, como o resto do desenho. Um `NOT_FOUND` ou `FAILED` pode ficar desatualizado se um pedido atrasado ainda chegar ao Payment; por isso o Order só deve agir sobre ele passado um tempo superior ao timeout das suas chamadas.
+- O GET descreve o histórico das tentativas. Um resultado `NOT_FOUND` ou `FAILED` não autoriza a libertação de bilhetes.
+
+## Cancelamento interno por encomenda
+
+O Order envia `POST /payments/orders/{order_id}/cancel` sem corpo. A operação é idempotente e nunca inicia uma cobrança. Responde com HTTP 200 e o identificador da encomenda.
+
+| Estado | Campo `payment` | Decisão do Order |
+|---|---|---|
+| `SUCCESS` | Pagamento já concluído | Validar o identificador e o montante, confirmar a compra e publicar o evento. |
+| `CANCELLED` | `null` | Libertar a reserva e terminar a compra em `FAILED`. |
+
+O Payment verifica a existência de sucesso e regista o cancelamento na mesma transação SQLite. A gravação da cobrança verifica esse registo dentro da sua própria transação. Após o cancelamento, mesmo uma cobrança que já estava em processamento recebe HTTP 409 com o código `PAYMENT_CANCELLED`. O bloqueio persiste após reinício. O GET continua a devolver a última tentativa, ou `NOT_FOUND` se nenhuma foi gravada.
+
+Se a resposta ao cancelamento se perder ou for inválida, a Saga conserva a reserva e volta a pedir a decisão. A operação não reembolsa pagamentos concluídos.
 - `PROCESSING` e erros de rede não permitem concluir nada: o Order mantém a compra pendente e volta a consultar.
 
 ## Interpretação pelo cliente Order

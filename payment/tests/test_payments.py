@@ -176,6 +176,7 @@ class PaymentsTests(unittest.TestCase):
         self.assertEqual(self.client.get("/docs").status_code, 200)
         spec = self.client.get("/openapi.json").json()
         self.assertEqual(set(spec["paths"]), {
+            "/payments/orders/{order_id}/cancel",
             "/", "/payments", "/payments/configure-faults", "/payments/orders/{order_id}", "/metrics",
         })
         operation = spec["paths"]["/payments"]["post"]

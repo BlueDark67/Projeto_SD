@@ -58,6 +58,12 @@ class SagaPaymentTests(unittest.IsolatedAsyncioTestCase):
             status=OrderStatus.PENDING,
         )
 
+        self.cancel = self.enterContext(patch(
+            "services.saga_orchestrator.cancel_payment",
+            return_value=httpx.Response(200, json={
+                "order_id": str(self.order.order_id), "status": "CANCELLED",
+            }),
+        ))
         storage.save_order(self.order)
         create_saga(self.order.order_id)
 
@@ -244,6 +250,29 @@ class SagaPaymentTests(unittest.IsolatedAsyncioTestCase):
             self.order_status(),
             OrderStatus.PENDING,
         )
+
+    async def test_unconfirmed_cancel_keeps_reservation(self):
+        self.cancel.side_effect = httpx.ReadTimeout("cancel timeout")
+        with patch("services.saga_orchestrator.process_payment", side_effect=PaymentFailedError()), \
+             patch("services.saga_orchestrator.release_inventory") as release:
+            with self.assertRaises(PaymentResultUnknown):
+                await process_payment_for_saga(self.order)
+        release.assert_not_awaited()
+        self.assertEqual(self.saga_state(), SagaState.PAYMENT_UNKNOWN.value)
+        self.assertEqual(self.order_status(), OrderStatus.PENDING)
+
+    async def test_success_wins_over_rejection_during_cancellation(self):
+        key = str(self.order.order_id)
+        self.cancel.return_value = self.payment_response(200, {
+            "order_id": key, "status": "SUCCESS",
+            "payment": {"order_id": key, "amount": "20.00", "status": "SUCCESS"},
+        })
+        with patch("services.saga_orchestrator.process_payment", side_effect=PaymentFailedError()), \
+             patch("services.saga_orchestrator.release_inventory") as release:
+            await process_payment_for_saga(self.order)
+        release.assert_not_awaited()
+        self.assertEqual(self.order_status(), OrderStatus.CONFIRMED)
+        self.assertEqual(len(storage.get_pending_outbox_events()), 1)
 
     async def test_recorded_payment_failure_compensates(self):
         with patch(

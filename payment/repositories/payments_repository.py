@@ -12,6 +12,10 @@ class PaymentAmountConflict(Exception):
     pass
 
 
+class PaymentCancelled(Exception):
+    pass
+
+
 class PaymentsRepository:
     def __init__(self, database_path: str | Path):
         if not str(database_path).strip() or str(database_path) == ":memory:":
@@ -54,6 +58,12 @@ class PaymentsRepository:
             if mode.upper() != self.journal_mode:
                 raise sqlite3.OperationalError(f"Could not enable {self.journal_mode} journal")
             with self._transaction(connection):
+                # A cancellation may arrive before the first payment request.
+                connection.execute("""
+                    CREATE TABLE IF NOT EXISTS payment_cancellations (
+                        order_id TEXT PRIMARY KEY NOT NULL
+                    )
+                """)
                 connection.execute("""
                     CREATE TABLE IF NOT EXISTS payment_orders (
                         order_id TEXT PRIMARY KEY NOT NULL,
@@ -77,9 +87,28 @@ class PaymentsRepository:
                     ON payment_attempts(order_id)
                 """)
 
+    def cancel_if_unpaid(self, order_id: UUID) -> Payment | None:
+        # BEGIN IMMEDIATE serializes this decision with save_attempt.
+        with self._connection() as connection, self._transaction(connection):
+            success = self._get_success(connection, order_id)
+            if success is None:
+                connection.execute(
+                    "INSERT OR IGNORE INTO payment_cancellations VALUES (?)",
+                    (str(order_id),),
+                )
+            return success
+
+    @staticmethod
+    def _check_active(connection, order_id: UUID) -> None:
+        if connection.execute(
+            "SELECT 1 FROM payment_cancellations WHERE order_id = ?", (str(order_id),)
+        ).fetchone():
+            raise PaymentCancelled
+
     def associate_order(self, order_id: UUID, amount: str) -> None:
         with self._connection() as connection:
             with self._transaction(connection):
+                self._check_active(connection, order_id)
                 row = connection.execute(
                     "SELECT amount FROM payment_orders WHERE order_id = ?",
                     (str(order_id),),
@@ -94,12 +123,16 @@ class PaymentsRepository:
 
     def get_success(self, order_id: UUID) -> Payment | None:
         with self._connection() as connection:
-            row = connection.execute("""
-                SELECT a.id, a.order_id, o.amount, a.status, a.processed_at
-                FROM payment_attempts a
-                JOIN payment_orders o ON o.order_id = a.order_id
-                WHERE a.order_id = ? AND a.status = 'SUCCESS'
-            """, (str(order_id),)).fetchone()
+            return self._get_success(connection, order_id)
+
+    @staticmethod
+    def _get_success(connection, order_id: UUID) -> Payment | None:
+        row = connection.execute("""
+            SELECT a.id, a.order_id, o.amount, a.status, a.processed_at
+            FROM payment_attempts a
+            JOIN payment_orders o ON o.order_id = a.order_id
+            WHERE a.order_id = ? AND a.status = 'SUCCESS'
+        """, (str(order_id),)).fetchone()
         return Payment.model_validate(dict(row)) if row else None
 
     def get_latest_attempt(self, order_id: UUID) -> Payment | None:
@@ -117,6 +150,8 @@ class PaymentsRepository:
     def save_attempt(self, payment: Payment) -> None:
         with self._connection() as connection:
             with self._transaction(connection):
+                # A cancellation can commit during the simulated payment delay.
+                self._check_active(connection, payment.order_id)
                 row = connection.execute(
                     "SELECT amount FROM payment_orders WHERE order_id = ?",
                     (str(payment.order_id),),

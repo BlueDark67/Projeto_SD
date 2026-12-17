@@ -18,6 +18,10 @@ from services.saga_storage import SagaState, get_saga
 
 @pytest.fixture
 def database(tmp_path, monkeypatch):
+    async def cancel(order_id):
+        return httpx.Response(200, json={"order_id": str(order_id), "status": "CANCELLED"})
+
+    monkeypatch.setattr("services.saga_orchestrator.cancel_payment", cancel)
     catalog = AsyncMock()
     catalog.get.return_value = httpx.Response(
         200, json={"base_price": "12.35"}, request=httpx.Request("GET", "http://catalog/events/1")

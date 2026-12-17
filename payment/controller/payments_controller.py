@@ -8,7 +8,7 @@ from uuid import UUID
 
 from model.payment import Payment, PaymentCreate, PaymentLookup, PaymentStatus
 from model.fault_configuration import FaultConfiguration
-from repositories.payments_repository import PaymentAmountConflict
+from repositories.payments_repository import PaymentAmountConflict, PaymentCancelled
 from services.payments_service import PaymentDeclined, PaymentsService
 
 
@@ -72,6 +72,8 @@ async def create_payment(
         result, created = await service.process(payment)
     except PaymentDeclined:
         raise HTTPException(status_code=422, detail="Payment declined") from None
+    except PaymentCancelled:
+        raise HTTPException(status_code=409, detail={"code": "PAYMENT_CANCELLED"}) from None
     except PaymentAmountConflict:
         raise HTTPException(status_code=409, detail={
             "code": "PAYMENT_AMOUNT_CONFLICT",
@@ -85,6 +87,14 @@ async def create_payment(
     else:
         response.status_code = 201 if created else 200
     return result
+
+
+@router.post("/orders/{order_id}/cancel", response_model=PaymentLookup)
+async def cancel_if_unpaid(
+    order_id: UUID,
+    service: Annotated[PaymentsService, Depends(get_payments_service)],
+):
+    return await service.cancel_if_unpaid(order_id)
 
 
 @router.get(

@@ -61,6 +61,14 @@ class PaymentsService:
                 raise PaymentDeclined
             return payment, True
 
+    async def cancel_if_unpaid(self, order_id: UUID) -> PaymentLookup:
+        success = await complete_thread_operation(self.repository.cancel_if_unpaid, order_id)
+        return PaymentLookup(
+            order_id=order_id,
+            status=PaymentLookupStatus.SUCCESS if success else PaymentLookupStatus.CANCELLED,
+            payment=success,
+        )
+
     async def lookup(self, order_id: UUID) -> PaymentLookup:
         """Read-only status of an order's payment; never processes or locks."""
         # Read the lock first: a POST that ends between the reads is then seen
