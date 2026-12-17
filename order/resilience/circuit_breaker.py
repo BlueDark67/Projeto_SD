@@ -32,7 +32,13 @@ class CircuitBreaker:
         failure_threshold: int = 3,
         recovery_timeout: float = 15.0,
         latency_threshold: float = 5.0,
+        max_concurrency: int | None = None,
     ):
+        if max_concurrency is not None and max_concurrency < 1:
+            raise ValueError(
+                "max_concurrency must be positive"
+            )
+
         if failure_threshold < 1:
             raise ValueError(
                 "failure_threshold must be positive"
@@ -58,6 +64,14 @@ class CircuitBreaker:
 
         self.half_open_in_flight = False
         self.lock = asyncio.Lock()
+
+        # Limita as chamadas em simultaneo ao servico protegido. A espera por
+        # uma vaga nao conta como latencia: so o tempo da chamada e medido.
+        self._slots = (
+            asyncio.Semaphore(max_concurrency)
+            if max_concurrency is not None
+            else None
+        )
 
         circuit_breaker_state.set(
             CircuitState.CLOSED.value
@@ -135,6 +149,24 @@ class CircuitBreaker:
                 self.half_open_in_flight = True
 
             started_state = self.state
+
+        # Em HALF_OPEN so passa uma sonda; nao ha fila.
+        if self._slots is None or started_state != CircuitState.CLOSED:
+            return await self._call(operation, started_state)
+
+        async with self._slots:
+            # O circuito pode ter aberto enquanto esta chamada esperava a vaga:
+            # falhar depressa em vez de chamar um servico que ja se sabe em falha.
+            if self.state != CircuitState.CLOSED:
+                self._reject_request()
+
+            return await self._call(operation, started_state)
+
+    async def _call(
+        self,
+        operation: Callable[[], Awaitable[T]],
+        started_state: CircuitState,
+    ) -> T:
 
         started_at = time.monotonic()
 
@@ -217,6 +249,14 @@ circuit_breaker = CircuitBreaker(
         os.getenv(
             "CB_LATENCY_THRESHOLD",
             "5"
+        )
+    ),
+    # Evita que uma rajada enfileire todas as chamadas no Payment (uma
+    # escrita SQLite de cada vez) e as faça parecer lentas ao circuito.
+    max_concurrency=int(
+        os.getenv(
+            "PAYMENT_MAX_CONCURRENCY",
+            "8"
         )
     ),
 )

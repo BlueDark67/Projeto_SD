@@ -522,6 +522,7 @@ A compra guardada tem `order_id`, `customer_id`, `event_id`, `quantity`, `email`
 | `PAYMENT_RETRY_BASE_DELAY` / `PAYMENT_RETRY_MAX_DELAY` | `0.2` / `2.0` | Base e limite (s) do intervalo aleatório entre tentativas |
 | `CB_FAILURE_THRESHOLD` | `3` | Falhas ou respostas lentas consecutivas que abrem o circuito |
 | `CB_LATENCY_THRESHOLD` | `5` (`2` em Compose e Kubernetes) | Latência (s) a partir da qual uma resposta conta como falha; tem de ser inferior a `PAYMENT_TIMEOUT` |
+| `PAYMENT_MAX_CONCURRENCY` | `8` | Chamadas ao Payment em simultâneo. As restantes esperam uma vaga e essa espera não conta para `CB_LATENCY_THRESHOLD`. Se o circuito abrir durante a espera, a chamada falha logo sem contactar o Payment. Evita que uma rajada (por exemplo, 20 pagamentos ao mesmo tempo na Saga) faça as últimas chamadas parecer lentas e abra o circuito. |
 | `CB_RECOVERY_TIMEOUT` | `15` | Tempo (s) em OPEN antes de passar a HALF-OPEN |
 | `SAGA_RECOVERY_INTERVAL_SECONDS` | `10` | Intervalo (s) do worker de recuperação da Saga |
 | `SAGA_RESERVATION_RECOVERY_GRACE_SECONDS` | `60` | Carência (s) antes de retomar ou reconciliar uma Saga parada; deve exceder o tempo máximo de uma chamada ao Payment com retries |
