@@ -3,9 +3,7 @@ import asyncio
 import logging
 import os
 
-from services.outbox_dispatcher import (
-    dispatch_pending_outbox_events,
-)
+from services import outbox_dispatcher
 
 
 logger = logging.getLogger(__name__)
@@ -47,7 +45,7 @@ async def outbox_recovery_worker(ready: asyncio.Event) -> None:
             retry = True
             try:
                 result = await asyncio.wait_for(
-                    dispatch_pending_outbox_events(),
+                    outbox_dispatcher.dispatch_pending_outbox_events(),
                     timeout=OUTBOX_DISPATCH_TIMEOUT,
                 )
 
@@ -63,6 +61,8 @@ async def outbox_recovery_worker(ready: asyncio.Event) -> None:
                         "Outbox dispatch failed for %s events",
                         result["failed"],
                     )
+                elif result["published"] == outbox_dispatcher.OUTBOX_BATCH_SIZE:
+                    continue  # Pode haver outro lote, mesmo sem novas compras.
 
             except asyncio.TimeoutError:
                 logger.warning(

@@ -23,3 +23,27 @@ def test_order_is_persisted_and_loaded_from_database(tmp_path, monkeypatch):
     save_order(order)
 
     assert get_order(order.order_id) == order
+
+
+def test_wal_reuses_only_idle_connections(tmp_path, monkeypatch):
+    path = str(tmp_path / "reuse.db")
+    monkeypatch.setattr(storage, "DATABASE_PATH", path)
+    monkeypatch.setattr(storage, "JOURNAL_MODE", "WAL")
+
+    try:
+        with storage.order_connection() as first:
+            first.execute("CREATE TABLE probe (value INTEGER)")
+        with storage.order_connection() as writer:
+            assert writer is first
+            with writer:
+                writer.execute("INSERT INTO probe VALUES (1)")
+                with storage.order_connection() as reader:
+                    assert reader is not writer
+                    assert reader.execute("SELECT COUNT(*) FROM probe").fetchone()[0] == 0
+        with storage.order_connection() as reader:
+            assert reader.execute("SELECT COUNT(*) FROM probe").fetchone()[0] == 1
+    finally:
+        keeper = storage._keeper_connections.pop(path, None)
+        if keeper is not None:
+            keeper.close()
+        storage._initialized_paths.discard(path)

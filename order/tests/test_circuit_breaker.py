@@ -72,6 +72,10 @@ class CircuitBreakerTests(unittest.IsolatedAsyncioTestCase):
 
         await asyncio.sleep(0.03)
 
+        # A verificacao antes da reserva nao pode consumir a sonda de recuperacao.
+        self.breaker.reject_if_open()
+        self.assertEqual(self.breaker.state, CircuitState.OPEN)
+
         result = await self.breaker.execute(
             self.successful_payment
         )

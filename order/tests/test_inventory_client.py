@@ -60,8 +60,8 @@ def mock_inventory(monkeypatch):
         return original_client(*args, **kwargs)
 
     monkeypatch.setattr(
-        inventory_client.httpx,
-        "AsyncClient",
+        inventory_client,
+        "HttpxAiohttpClient",
         client_factory,
     )
 
@@ -125,8 +125,8 @@ async def test_inventory_insufficient_stock(monkeypatch):
     original_client = httpx.AsyncClient
 
     monkeypatch.setattr(
-        inventory_client.httpx,
-        "AsyncClient",
+        inventory_client,
+        "HttpxAiohttpClient",
         lambda **kwargs: original_client(
             transport=transport,
             **kwargs,
@@ -155,8 +155,8 @@ async def test_inventory_network_error(monkeypatch):
     original_client = httpx.AsyncClient
 
     monkeypatch.setattr(
-        inventory_client.httpx,
-        "AsyncClient",
+        inventory_client,
+        "HttpxAiohttpClient",
         lambda **kwargs: original_client(
             transport=transport,
             **kwargs,

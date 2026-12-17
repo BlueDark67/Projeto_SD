@@ -11,7 +11,9 @@ from uuid import UUID, uuid4
 from weakref import WeakValueDictionary
 
 import httpx
-from fastapi import FastAPI, HTTPException, Request, status
+from httpx_aiohttp import HttpxAiohttpClient
+from fastapi import FastAPI, HTTPException, status
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
 from pydantic import BaseModel, Field
 from fastapi.responses import JSONResponse, Response
 
@@ -23,6 +25,7 @@ from prometheus_client import (
 from clients.inventory_client import close_inventory_client
 from clients.payment_client import close_payment_client
 from messaging.publisher import close_publisher
+from resilience.circuit_breaker import CircuitOpenError, circuit_breaker
 
 from models.order import (
     OrderCreate,
@@ -59,6 +62,8 @@ from services.saga_recovery import (
 from services.saga_leases import saga_lease
 
 from services.saga_storage import (
+    SagaState,
+    abort_saga_without_reservation,
     create_order_with_saga,
 )
 
@@ -78,10 +83,11 @@ async def lifespan(app: FastAPI):
       - Saga: recupera compensacoes pendentes.
     """
 
-    app.state.catalog = httpx.AsyncClient(
+    app.state.catalog = HttpxAiohttpClient(
         base_url=os.getenv("CATALOG_URL", "http://localhost:8001"),
         timeout=5.0,
     )
+    app.state.prices = {}
     app.state.outbox_ready = asyncio.Event()
     outbox_task = asyncio.create_task(
         outbox_recovery_worker(app.state.outbox_ready),
@@ -194,12 +200,19 @@ class CatalogEvent(BaseModel):
 
 
 async def get_ticket_price(event_id: int) -> Decimal:
+    # O Catalog publica metadados estaticos. Guardar apenas precos validados.
+    cached = app.state.prices.get(event_id)
+    if cached and time.monotonic() < cached[1]:
+        return cached[0]
+
     try:
         response = await app.state.catalog.get(f"/events/{event_id}")
         if response.status_code == 404:
             raise HTTPException(status_code=404, detail="Event not found")
         response.raise_for_status()
-        return CatalogEvent.model_validate_json(response.content).base_price
+        price = CatalogEvent.model_validate_json(response.content).base_price
+        app.state.prices[event_id] = (price, time.monotonic() + 5)
+        return price
     except httpx.HTTPError as error:
         logger.warning("Catalog lookup failed for event %s: %s", event_id, type(error).__name__)
         raise HTTPException(status_code=503, detail="Catalog unavailable") from error
@@ -234,6 +247,14 @@ def error_response(
             "order_id": str(order.order_id),
             "status": order.status.value,
         },
+    )
+
+
+def payment_unavailable_response(order: OrderResponse) -> JSONResponse:
+    count_order(order)
+    return JSONResponse(
+        status_code=503,
+        content={"error": "Payment system unavailable, try again later"},
     )
 
 
@@ -312,6 +333,17 @@ async def create_order(order: OrderCreate):
                     status_code=503,
                     detail="Order storage unavailable",
                 ) from error
+
+            # Evitar reservar e logo libertar stock se o circuito ja abriu.
+            # O pagamento volta a verificar o circuito depois da reserva.
+            try:
+                circuit_breaker.reject_if_open()
+            except CircuitOpenError:
+                abort_saga_without_reservation(
+                    new_order.order_id, SagaState.RESERVE_PENDING, "Circuit open"
+                )
+                new_order.status = OrderStatus.FAILED
+                return payment_unavailable_response(new_order)
 
             await leases.enter_async_context(saga_lease(new_order.order_id))
             # ----------------------------------
@@ -421,18 +453,7 @@ async def create_order(order: OrderCreate):
                 new_order.order_id,
             )
 
-            count_order(new_order)
-
-            # Payload exato do enunciado.
-            return JSONResponse(
-                status_code=503,
-                content={
-                    "error": (
-                        "Payment system unavailable, "
-                        "try again later"
-                    ),
-                },
-            )
+            return payment_unavailable_response(new_order)
 
         except PaymentRejected:
             logger.info(
@@ -501,34 +522,36 @@ def metrics():
     )
 
 
-@app.middleware("http")
-async def collect_http_metrics(
-    request: Request,
-    call_next,
-):
-    start_time = time.perf_counter()
-    http_status = 500
+class OrderMetricsMiddleware:
+    """Recolhe metricas diretamente no ASGI sem criar outra task por pedido."""
 
-    try:
-        response = await call_next(request)
-        http_status = response.status_code
-        return response
+    def __init__(self, app: ASGIApp):
+        self.app = app
 
-    finally:
-        duration = time.perf_counter() - start_time
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
 
-        route = request.scope.get("route")
+        start = time.perf_counter()
+        http_status = 500
 
-        endpoint = (
-            route.path if route else "unmatched"
-        )
+        async def send_response(message: Message) -> None:
+            nonlocal http_status
+            if message["type"] == "http.response.start":
+                http_status = message["status"]
+            await send(message)
 
-        order_request_duration_seconds.labels(
-            endpoint=endpoint,
-        ).observe(duration)
+        try:
+            await self.app(scope, receive, send_response)
+        finally:
+            endpoint = getattr(scope.get("route"), "path", "unmatched")
+            order_request_duration_seconds.labels(endpoint=endpoint).observe(
+                time.perf_counter() - start
+            )
+            order_requests_total.labels(
+                method=scope["method"], endpoint=endpoint, http_status=str(http_status)
+            ).inc()
 
-        order_requests_total.labels(
-            method=request.method,
-            endpoint=endpoint,
-            http_status=str(http_status),
-        ).inc()
+
+app.add_middleware(OrderMetricsMiddleware)

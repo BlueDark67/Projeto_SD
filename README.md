@@ -503,11 +503,11 @@ A compra guardada tem `order_id`, `customer_id`, `event_id`, `quantity`, `email`
 
 - Pedidos inválidos ou acima de `MAX_TICKETS_PER_ORDER` bilhetes devolvem `422`.
 - A compra é gravada como `PENDING` antes do pagamento. Após o pagamento, o Order grava `CONFIRMED` e o evento `OrderCreated` na mesma transação e devolve `201 Created` com o `order_id`.
-- Circuito OPEN: a reserva é libertada, a compra passa a `FAILED` e o serviço devolve `503` com `{"error": "Payment system unavailable, try again later"}`, sem chamar o Payment. Se o `release` falhar, a Saga fica em `COMPENSATION_PENDING` e o worker de recuperação repete-o.
+- Se o circuito já estiver aberto, o Order grava a compra como `FAILED`, aborta a Saga e devolve `503` com `{"error": "Payment system unavailable, try again later"}` sem reservar bilhetes nem chamar o Payment. Se o circuito abrir entre a reserva e a primeira tentativa de pagamento, o Order liberta a reserva. Se o `release` falhar, a Saga fica em `COMPENSATION_PENDING` e o worker de recuperação repete-o.
 - Pagamento recusado (`422`) ou falha gravada pelo Payment (`500` com `status: FAILED`, depois da última tentativa): reserva libertada, compra `FAILED` e `502`. Resultado desconhecido (timeout, erro de rede ou erro de armazenamento do Payment): compra mantida `PENDING`, Saga em `PAYMENT_UNKNOWN` e `503` (`Payment result unknown`). Conflito de idempotência: `409`.
 - Recuperação (worker, a cada `SAGA_RECOVERY_INTERVAL_SECONDS`): depois de `SAGA_RESERVATION_RECOVERY_GRACE_SECONDS` sem progresso, uma Saga em `PAYMENT_UNKNOWN` (ou `PAYMENT_PENDING` após um reinício) é resolvida com `GET /payments/orders/{order_id}` do Payment, sem repetir o `POST /payments`: `SUCCESS` confirma a compra e publica `OrderCreated`; `FAILED` ou `NOT_FOUND` libertam a reserva e a compra passa a `FAILED`; `PROCESSING` ou erro mantêm o estado. Uma reserva em `RESERVATION_UNKNOWN` há mais de `SAGA_RESERVATION_GIVE_UP_SECONDS` é libertada (o `release` bloqueia um `reserve` atrasado) e a compra passa a `FAILED`.
-- O worker do outbox publica `OrderCreated` em `orders.exchange` em segundo plano. Se o RabbitMQ estiver indisponível, o evento fica pendente e o worker volta a tentar sem repetir a reserva ou a cobrança. A compra continua confirmada.
-- Antes de reservar, o Order consulta `GET /events/{event_id}` no Catalog e calcula `total_amount = base_price × quantity` em euros. O Payment recebe o valor guardado na encomenda. Se o evento não existir (404), o Catalog estiver indisponível (503) ou o preço for inválido ou não positivo (502), a compra termina antes de iniciar a Saga.
+- O worker da outbox publica `OrderCreated` em `orders.exchange` em lotes de até 32 eventos. Só marca cada publicação após confirmação do RabbitMQ. Se a publicação falhar, o evento fica pendente e o worker volta a tentar sem repetir a reserva ou a cobrança.
+- O Order calcula `total_amount = base_price × quantity` em euros com o preço validado de `GET /events/{event_id}`. Cada processo reutiliza esse preço durante cinco segundos. Uma alteração de preço ou indisponibilidade do Catalog pode demorar esse tempo a refletir-se no checkout. Ao consultar o Catalog, um evento inexistente (404), serviço indisponível (503) ou preço inválido (502) interrompe a compra antes da Saga. O stock é sempre validado pelo Inventory.
 
 | Variável | Omissão | Descrição |
 |---|---|---|
@@ -529,7 +529,7 @@ A compra guardada tem `order_id`, `customer_id`, `event_id`, `quantity`, `email`
 | `SAGA_RESERVATION_RECOVERY_GRACE_SECONDS` | `60` | Carência (s) antes de retomar ou reconciliar uma Saga parada; deve exceder o tempo máximo de uma chamada ao Payment com retries |
 | `SAGA_RESERVATION_GIVE_UP_SECONDS` | `300` | Tempo (s) em `RESERVATION_UNKNOWN` a partir do qual se liberta a reserva e se desiste |
 
-O circuito tem os estados CLOSED, OPEN e HALF-OPEN. Em HALF-OPEN só passa um pedido de teste: se for bem-sucedido e rápido fecha o circuito, caso contrário volta a OPEN. Com o circuito OPEN os retries são suspensos imediatamente.
+O circuito tem os estados CLOSED, OPEN e HALF-OPEN. Em HALF-OPEN só passa um pedido de teste. Se for bem-sucedido e rápido, o circuito fecha. Se falhar ou for lento, o circuito reabre. A verificação antes da reserva não consome essa oportunidade de teste. O circuito é verificado novamente antes de cada tentativa de pagamento.
 
 | Métrica | Tipo | Labels |
 |---|---|---|
@@ -959,12 +959,25 @@ O cenário `cb_orders` de [circuit-breaker.js](./k6/circuit-breaker.js) mantém 
 
 O teste repõe o Payment no início e no fim, mesmo quando é abortado. Falha se não mantiver a carga (`dropped_iterations`), se as compras não forem confirmadas antes e depois da degradação, se o circuito não abrir, se o fallback não for rápido (p95 < 1 s) ou se surgir uma resposta inesperada.
 
-Com a stack Compose, em PowerShell ou Bash, só o teste de resiliência:
+Para executar só o teste de resiliência, usar volumes de teste com stock suficiente. A variável `INVENTORY_MIN_TICKETS` só se aplica a eventos novos. A injeção de falhas afeta todas as compras da instância do Payment.
+
+Em PowerShell, preparar a stack com o seguinte comando.
+
+```powershell
+$env:INVENTORY_MIN_TICKETS = "20000"
+docker compose up -d --build --wait
+```
+
+Em Bash, preparar a stack da seguinte forma.
 
 ```bash
 INVENTORY_MIN_TICKETS=20000 docker compose up -d --build --wait
+```
+
+Executar o perfil de atraso durante dois minutos com carga constante de 50 pedidos/s. Para testar o perfil alternativo de erros, substituir `latency` por `errors`.
+
+```bash
 docker compose --profile testing run --rm k6 run -e SUITE=resilience -e FAULT_MODE=latency load-test.js
-docker compose --profile testing run --rm k6 run -e SUITE=resilience -e FAULT_MODE=errors load-test.js
 ```
 
 **Porque a carga vai direta ao Order.** O RNF3 exige um rate limiter por IP no API Gateway, e o k6 envia a partir de um único IP: pelo Gateway, quase todos os 50 pedidos por segundo receberiam `429` e não chegariam ao Order nem ao Payment. O ensaio avalia o circuit breaker entre esses dois serviços, por isso envia `POST /orders` ao Order e o limite do Gateway mantém-se fixo. O rate limiter é validado à parte, no cenário `rate_limit` do `load-test.js`.
@@ -973,16 +986,17 @@ Acompanhar as transições do circuito e a latência no dashboard **TicketMEI Me
 
 Variáveis opcionais para execução direta do k6: `ORDER_URL`, `PAYMENT_URL`, `RATE`, `BASELINE_SECONDS`, `DEGRADED_SECONDS`, `RECOVERY_SECONDS` e `RECOVERED_SECONDS`. No Kubernetes local, usar o [ensaio isolado](#teste-de-carga-no-kubernetes-local) para evitar compras e falhas de pagamento no ambiente normal.
 
-**Resultado de 15/12/2026 em Compose local.** Com a reutilização das ligações HTTP entre Order e Inventory, o k6 passou todos os limiares do perfil `latency` a 50 pedidos/s. Em 270 s, o cenário `cb_orders` enviou 13 501 pedidos, sem iterações perdidas nem respostas inesperadas.
+**Validação de 17/12/2026 em Compose local.** O Order usa HTTPX com transporte aiohttp, Uvicorn com as extensões de desempenho e recolha de métricas diretamente no ASGI. Em SQLite WAL, cada operação pode reutilizar uma ligação livre, sem partilhar a transação com outra operação. O ensaio usou a imagem reconstruída do Order, uma rede interna e volumes de teste, sem cAdvisor privilegiado. O perfil `latency` manteve 50 pedidos/s durante 271 s. As 13 551 verificações passaram, sem iterações perdidas, falhas de transporte ou respostas inesperadas.
 
 | Fase | Confirmadas (201) | Circuito indisponível (503) | Pagamento incerto (503) | p95 HTTP |
 |---|---:|---:|---:|---:|
-| Referência | 2 998 | 0 | 2 | 135,95 ms |
-| Degradação | 0 | 5 745 | 255 | 121,48 ms |
-| Recuperação | 1 492 | 8 | 0 | 128,19 ms |
-| Após recuperação | 3 001 | 0 | 0 | 128,87 ms |
+| Referência | 3 000 | 0 | 0 | 259,73 ms |
+| Transição | 47 | 0 | 3 | 2,85 s |
+| Degradação | 0 | 5 988 | 12 | 550,83 ms |
+| Recuperação | 1 484 | 16 | 0 | 160,81 ms |
+| Após recuperação | 3 001 | 0 | 0 | 312,84 ms |
 
-O Prometheus registou o circuito aberto aos 69 s, nove segundos após a injeção do atraso. Registou tentativas em `HALF_OPEN` durante a degradação e o regresso a `CLOSED` aos 184 s, quatro segundos após a reposição do Payment. O p95 dos fallbacks durante a degradação foi de 74,09 ms (limite de 1 s).
+O Prometheus registou `OPEN` cerca de 6 s após a injeção do atraso de 10 s, tentativas em `HALF_OPEN` durante a degradação e `CLOSED` na primeira recolha após a reposição do Payment. Durante a degradação, a mediana dos fallbacks foi de 3,52 ms e o p95 de 478,21 ms (limite de 1 s). As 247 reservas que exigiram compensação foram libertadas sem falhas. Os restantes pedidos bloqueados antes da reserva não precisaram de compensação.
 
 ### Testes de carga (k6)
 
@@ -1166,6 +1180,8 @@ Validação da etapa 6: 40 testes aprovados (os 29 anteriores e 11 de concorrên
 ## Utilização de IA
 
 O enunciado permite a utilização de ferramentas de IA, desde que identificadas.
+
+OpenAI Codex apoiou o diagnóstico e a otimização do Order para 50 pedidos/s, os testes de regressão, a validação local com k6 e Prometheus e a documentação dos resultados de 17/12/2026.
 
 | Ferramenta | Utilização |
 |---|---|

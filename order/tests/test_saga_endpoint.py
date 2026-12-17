@@ -10,8 +10,8 @@ import storage
 from fastapi.testclient import TestClient
 from starlette.datastructures import State
 
-from main import app, create_order
-from resilience.circuit_breaker import CircuitOpenError
+from main import app, create_order, get_ticket_price
+from resilience.circuit_breaker import CircuitBreaker, CircuitOpenError
 from models.order import OrderCreate, OrderStatus
 from services.saga_storage import SagaState, get_saga
 
@@ -24,6 +24,7 @@ def database(tmp_path, monkeypatch):
     )
     monkeypatch.setattr(app, "state", State({
         "catalog": catalog,
+        "prices": {},
         "outbox_ready": asyncio.Event(),
         "reservation_slots": asyncio.Semaphore(16),
     }))
@@ -273,6 +274,22 @@ def test_catalog_timeout_is_logged_with_cause(client, order_data, caplog):
     assert "Catalog lookup failed for event 1: ReadTimeout" in caplog.text
 
 
+@pytest.mark.asyncio
+async def test_catalog_price_is_reused_per_event_until_expiry(database):
+    with patch("main.time") as clock:
+        clock.monotonic.return_value = 10
+        assert await get_ticket_price(1) == Decimal("12.35")
+        app.state.catalog.get.return_value = httpx.Response(
+            200, json={"base_price": "17.90"}, request=httpx.Request("GET", "http://catalog")
+        )
+        clock.monotonic.return_value = 14
+        assert await get_ticket_price(1) == Decimal("12.35")
+        assert await get_ticket_price(2) == Decimal("17.90")
+        clock.monotonic.return_value = 15
+        assert await get_ticket_price(1) == Decimal("17.90")
+        assert app.state.catalog.get.await_count == 3
+
+
 def test_endpoint_insufficient_stock(client, order_data):
 
     unavailable = inventory_response(
@@ -460,6 +477,28 @@ def test_endpoint_payment_rejected(client, order_data):
     assert order.status == OrderStatus.FAILED
     assert saga["state"] == SagaState.ABORTED.value
 
+    assert storage.get_pending_outbox_events() == []
+
+
+def test_already_open_circuit_aborts_before_reservation(client, order_data):
+    breaker = CircuitBreaker(recovery_timeout=60)
+    breaker._open("Payment unavailable")
+    with (
+        patch("main.circuit_breaker", breaker),
+        patch("services.saga_orchestrator.reserve_inventory") as reserve,
+        patch("services.saga_orchestrator.release_inventory") as release,
+        patch("services.saga_orchestrator.process_payment") as pay,
+    ):
+        response = client.post("/orders", json=order_data)
+
+    assert response.status_code == 503
+    assert response.json() == {"error": "Payment system unavailable, try again later"}
+    reserve.assert_not_awaited()
+    release.assert_not_awaited()
+    pay.assert_not_awaited()
+    order, saga = saved_order_and_saga()
+    assert order.status == OrderStatus.FAILED
+    assert saga["state"] == SagaState.ABORTED.value
     assert storage.get_pending_outbox_events() == []
 
 

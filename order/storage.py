@@ -2,9 +2,10 @@
 import os
 import sqlite3
 
-from contextlib import closing
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
+from threading import Lock
 from uuid import UUID
 
 from models.order import (
@@ -26,8 +27,8 @@ if JOURNAL_MODE not in {"WAL", "DELETE"}:
 # Bases de dados cujo esquema ja foi preparado neste processo.
 _initialized_paths: set[str] = set()
 
-# Ligacao inativa mantida aberta por base de dados: sem ela, cada fecho da
-# ultima ligacao faz checkpoint e apaga o WAL (~10 ms por operacao em Docker).
+# Uma ligacao WAL livre por base. Durante o uso pertence a uma unica operacao.
+_connection_lock = Lock()
 _keeper_connections: dict[str, sqlite3.Connection] = {}
 
 
@@ -174,6 +175,7 @@ def _connect() -> sqlite3.Connection:
     connection = sqlite3.connect(
         DATABASE_PATH,
         timeout=10,
+        check_same_thread=False,
     )
 
     connection.row_factory = sqlite3.Row
@@ -195,23 +197,35 @@ def _connect() -> sqlite3.Connection:
             _initialize_schema(connection)
             _initialized_paths.add(DATABASE_PATH)
 
-            if DATABASE_PATH != ":memory:" and JOURNAL_MODE == "WAL":
-                keeper = sqlite3.connect(
-                    DATABASE_PATH,
-                    check_same_thread=False,
-                )
-                keeper.execute(
-                    "SELECT 1 FROM sqlite_master"
-                ).fetchall()
-
-                _keeper_connections[DATABASE_PATH] = keeper
-
         return connection
 
     except Exception:
 
         connection.close()
         raise
+
+
+@contextmanager
+def order_connection():
+    """Reutiliza a ligacao e os statements sem partilhar transacoes."""
+    path = DATABASE_PATH
+    with _connection_lock:
+        connection = _keeper_connections.pop(path, None)
+    if connection is None:
+        connection = _connect()
+
+    try:
+        yield connection
+    finally:
+        # Os blocos "with connection" fazem commit ou rollback antes da devolucao.
+        # Nunca manter a ligacao ocupada durante uma chamada HTTP ou RabbitMQ.
+        if JOURNAL_MODE == "WAL" and path != ":memory:" and not connection.in_transaction:
+            with _connection_lock:
+                if path not in _keeper_connections:
+                    _keeper_connections[path] = connection
+                    connection = None
+        if connection is not None:
+            connection.close()
 
 
 # -----------------------------------------
@@ -223,7 +237,7 @@ def save_order(
     order: OrderResponse,
 ) -> None:
 
-    with closing(_connect()) as connection:
+    with order_connection() as connection:
 
         with connection:
 
@@ -268,7 +282,7 @@ def get_order(
     order_id: UUID,
 ) -> OrderResponse | None:
 
-    with closing(_connect()) as connection:
+    with order_connection() as connection:
 
         row = connection.execute(
             """
@@ -289,7 +303,7 @@ def get_order(
 
 def get_all_orders() -> list[OrderResponse]:
 
-    with closing(_connect()) as connection:
+    with order_connection() as connection:
 
         rows = connection.execute(
             """
@@ -311,7 +325,7 @@ def delete_order(
     order_id: UUID,
 ) -> None:
 
-    with closing(_connect()) as connection:
+    with order_connection() as connection:
 
         with connection:
 
@@ -328,7 +342,7 @@ def get_orders_by_status(
     status: OrderStatus,
 ) -> list[OrderResponse]:
 
-    with closing(_connect()) as connection:
+    with order_connection() as connection:
 
         rows = connection.execute(
             """
@@ -368,7 +382,7 @@ def confirm_order_with_outbox(
         timezone.utc
     ).isoformat()
 
-    with closing(_connect()) as connection:
+    with order_connection() as connection:
 
         with connection:
 
@@ -414,13 +428,10 @@ def confirm_order_with_outbox(
     order.status = OrderStatus.CONFIRMED
 
 
-def get_pending_outbox_events() -> list[dict]:
-    """
-    Devolve todos os eventos ainda
-    nao publicados no RabbitMQ.
-    """
+def get_pending_outbox_events(limit: int = -1) -> list[dict]:
+    """Devolve os eventos pendentes por ordem de criacao (-1 para todos)."""
 
-    with closing(_connect()) as connection:
+    with order_connection() as connection:
 
         rows = connection.execute(
             """
@@ -432,7 +443,9 @@ def get_pending_outbox_events() -> list[dict]:
             FROM outbox_events
             WHERE published_at IS NULL
             ORDER BY id
-            """
+            LIMIT ?
+            """,
+            (limit,),
         ).fetchall()
 
     return [
@@ -453,7 +466,7 @@ def mark_outbox_event_published(
         timezone.utc
     ).isoformat()
 
-    with closing(_connect()) as connection:
+    with order_connection() as connection:
 
         with connection:
 

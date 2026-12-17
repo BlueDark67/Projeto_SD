@@ -16,6 +16,7 @@ from storage import (
 logger = logging.getLogger(__name__)
 
 _dispatch_lock = asyncio.Lock()
+OUTBOX_BATCH_SIZE = 32
 
 
 async def dispatch_pending_outbox_events() -> dict:
@@ -28,7 +29,8 @@ async def dispatch_pending_outbox_events() -> dict:
 
     async with _dispatch_lock:
 
-        events = get_pending_outbox_events()
+        # Limitar as publicacoes simultaneas quando se acumulam confirmacoes.
+        events = get_pending_outbox_events(limit=OUTBOX_BATCH_SIZE)
 
         # Em paralelo: cada publicacao espera a confirmacao do RabbitMQ (~20 ms)
         # e, em serie, isso limitava o debito a ~40 eventos/s.

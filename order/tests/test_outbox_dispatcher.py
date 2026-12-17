@@ -1,4 +1,5 @@
 
+import asyncio
 from datetime import datetime, timezone
 from decimal import Decimal
 from unittest.mock import AsyncMock, patch
@@ -9,6 +10,7 @@ import pytest
 import storage
 
 from models.order import OrderResponse, OrderStatus
+from services.background_jobs import outbox_recovery_worker
 from services.outbox_dispatcher import (
     dispatch_pending_outbox_events,
 )
@@ -43,6 +45,35 @@ def confirmed_order(tmp_path, monkeypatch):
     confirm_order_with_outbox(order)
 
     return order
+
+
+@pytest.mark.asyncio
+async def test_worker_drains_backlog_in_batches_without_new_orders(
+    confirmed_order, monkeypatch,
+):
+    monkeypatch.setattr("services.outbox_dispatcher.OUTBOX_BATCH_SIZE", 2)
+    for _ in range(2):
+        order = confirmed_order.model_copy(update={"order_id": uuid4()})
+        save_order(order)
+        confirm_order_with_outbox(order)
+
+    pending = []
+    done = asyncio.Event()
+
+    async def publish(order):
+        pending.append(len(get_pending_outbox_events()))
+        if len(pending) == 3:
+            done.set()
+        await asyncio.sleep(0)
+
+    with patch("services.outbox_dispatcher.publish_order_created", publish):
+        worker = asyncio.create_task(outbox_recovery_worker(asyncio.Event()))
+        try:
+            await asyncio.wait_for(done.wait(), timeout=2)
+            assert pending == [3, 3, 1]
+        finally:
+            worker.cancel()
+            await asyncio.gather(worker, return_exceptions=True)
 
 
 @pytest.mark.asyncio

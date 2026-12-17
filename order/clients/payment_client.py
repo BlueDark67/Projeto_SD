@@ -5,6 +5,7 @@ from decimal import Decimal
 from uuid import UUID
 
 import httpx
+from httpx_aiohttp import HttpxAiohttpClient
 
 from monitoring.metrics import payment_client_requests_total
 
@@ -29,7 +30,7 @@ def _get_client() -> httpx.AsyncClient:
     global _client
 
     if _client is None or _client.is_closed:
-        _client = httpx.AsyncClient(
+        _client = HttpxAiohttpClient(
             timeout=PAYMENT_TIMEOUT,
             limits=httpx.Limits(
                 max_connections=200,

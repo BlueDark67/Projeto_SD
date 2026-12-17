@@ -1,8 +1,9 @@
 
 fastapi
-uvicorn
+uvicorn[standard]
 pydantic>=2,<3
 prometheus-client
 aio-pika
 email-validator
 httpx>=0.27,<1.0
+httpx-aiohttp>=0.3,<0.4

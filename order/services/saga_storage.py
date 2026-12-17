@@ -1,4 +1,3 @@
-from contextlib import closing
 from datetime import datetime, timezone
 from enum import Enum
 import time
@@ -11,7 +10,7 @@ from monitoring.metrics import (
     saga_transactions_aborted_total,
 )
 from models.order import OrderResponse, OrderStatus
-from storage import _connect
+from storage import order_connection
 from services.saga_leases import current_saga_lease_token
 
 
@@ -87,7 +86,7 @@ def create_order_with_saga(
 
     now = _now()
 
-    with closing(_connect()) as connection:
+    with order_connection() as connection:
         with connection:
             connection.execute(
                 """
@@ -152,7 +151,7 @@ def create_saga(order_id: UUID) -> dict:
     key = str(order_id)
     now = _now()
 
-    with closing(_connect()) as connection:
+    with order_connection() as connection:
         with connection:
             connection.execute(
                 """
@@ -199,7 +198,7 @@ def get_saga(order_id: UUID) -> dict | None:
     Consulta a Saga de uma encomenda.
     """
 
-    with closing(_connect()) as connection:
+    with order_connection() as connection:
         row = connection.execute(
             """
             SELECT *
@@ -232,7 +231,7 @@ def transition_saga(
             f"{expected_state.value} -> {new_state.value}"
         )
 
-    with closing(_connect()) as connection:
+    with order_connection() as connection:
         with connection:
             cursor = connection.execute(
                 """
@@ -288,7 +287,7 @@ def get_recoverable_sagas() -> list[dict]:
     Devolve todas as Sagas nao terminadas.
     """
 
-    with closing(_connect()) as connection:
+    with order_connection() as connection:
         rows = connection.execute(
             """
             SELECT *
@@ -307,7 +306,7 @@ def get_pending_compensations() -> list[dict]:
     a libertacao da reserva no Inventory.
     """
 
-    with closing(_connect()) as connection:
+    with order_connection() as connection:
         rows = connection.execute(
             """
             SELECT *
@@ -342,7 +341,7 @@ def complete_saga_with_outbox(
 
     now = _now()
 
-    with closing(_connect()) as connection:
+    with order_connection() as connection:
         with connection:
             saga_cursor = connection.execute(
                 """
@@ -438,7 +437,7 @@ def abort_compensated_saga(
 
     now = _now()
 
-    with closing(_connect()) as connection:
+    with order_connection() as connection:
         with connection:
             saga_cursor = connection.execute(
                 """
@@ -507,8 +506,7 @@ def abort_saga_without_reservation(
     reason: str,
 ) -> None:
     """
-    Finaliza uma Saga quando o Inventory
-    recusou definitivamente a reserva.
+    Finaliza uma Saga antes da reserva ou depois de uma recusa definitiva.
 
     Atualizacao atomica:
       Saga -> ABORTED
@@ -537,7 +535,7 @@ def abort_saga_without_reservation(
 
     now = _now()
 
-    with closing(_connect()) as connection:
+    with order_connection() as connection:
         with connection:
             saga_cursor = connection.execute(
                 """

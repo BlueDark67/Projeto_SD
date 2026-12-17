@@ -1,10 +1,9 @@
 import math
 import time
 
-from contextlib import closing
 from uuid import UUID, uuid4
 
-from storage import _connect
+from storage import order_connection
 
 
 def _now_ms() -> int:
@@ -23,7 +22,7 @@ def acquire_saga_lease(order_id: UUID, ttl_seconds: float = 30.0) -> str | None:
     expires_at = now + _duration_ms(ttl_seconds)
     token = str(uuid4())
 
-    with closing(_connect()) as connection:
+    with order_connection() as connection:
         with connection:
             cursor = connection.execute(
                 """
@@ -51,7 +50,7 @@ def renew_saga_lease(
     now = _now_ms()
     expires_at = now + _duration_ms(ttl_seconds)
 
-    with closing(_connect()) as connection:
+    with order_connection() as connection:
         with connection:
             cursor = connection.execute(
                 """
@@ -68,7 +67,7 @@ def renew_saga_lease(
 
 def release_saga_lease(order_id: UUID, owner_token: str) -> bool:
     """Liberta apenas o lease pertencente ao token indicado."""
-    with closing(_connect()) as connection:
+    with order_connection() as connection:
         with connection:
             cursor = connection.execute(
                 """

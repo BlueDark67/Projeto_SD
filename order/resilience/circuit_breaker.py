@@ -132,6 +132,14 @@ class CircuitBreaker:
             "Payment system unavailable, try again later"
         )
 
+    def reject_if_open(self) -> None:
+        """Falha sem ocupar a sonda. Apenas execute pode iniciar a recuperacao."""
+        if self.state == CircuitState.OPEN:
+            if time.monotonic() - self.opened_at < self.recovery_timeout:
+                self._reject_request()
+        elif self.state == CircuitState.HALF_OPEN and self.half_open_in_flight:
+            self._reject_request()
+
     async def execute(
         self,
         operation: Callable[[], Awaitable[T]],
@@ -139,22 +147,12 @@ class CircuitBreaker:
 
         async with self.lock:
 
-            now = time.monotonic()
+            self.reject_if_open()
 
             if self.state == CircuitState.OPEN:
-
-                elapsed = now - self.opened_at
-
-                if elapsed < self.recovery_timeout:
-                    self._reject_request()
-
                 self._half_open()
 
             if self.state == CircuitState.HALF_OPEN:
-
-                if self.half_open_in_flight:
-                    self._reject_request()
-
                 self.half_open_in_flight = True
 
             started_state = self.state

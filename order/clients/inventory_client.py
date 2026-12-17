@@ -3,6 +3,7 @@ import os
 from uuid import UUID
 
 import httpx
+from httpx_aiohttp import HttpxAiohttpClient
 
 
 INVENTORY_URL = os.getenv(
@@ -21,7 +22,7 @@ _client: httpx.AsyncClient | None = None
 def _get_client() -> httpx.AsyncClient:
     global _client
     if _client is None or _client.is_closed:
-        _client = httpx.AsyncClient(timeout=INVENTORY_TIMEOUT)
+        _client = HttpxAiohttpClient(timeout=INVENTORY_TIMEOUT)
     return _client
 
 
