@@ -145,9 +145,12 @@ async def test_reservation_queue_precedes_saga_and_excludes_payment(
             assert len(storage.get_all_orders()) == 1
             allow_reservation.set()
             await asyncio.wait_for(paying.wait(), 2)
-            assert (await asyncio.wait_for(requests[1], 2)).status_code == 409
+            # Another Saga of the event holds the ticket: the refusal waits for it.
+            await asyncio.sleep(0.05)
+            assert not requests[1].done()
             allow_payment.set()
             assert (await requests[0]).status == OrderStatus.CONFIRMED
+            assert (await asyncio.wait_for(requests[1], 2)).status_code == 409
         finally:
             for task in requests:
                 task.cancel()
@@ -514,3 +517,136 @@ def test_endpoint_circuit_open_returns_statement_payload(client, order_data):
     assert order.status == OrderStatus.FAILED
     assert saga["state"] == SagaState.ABORTED.value
     assert storage.get_pending_outbox_events() == []
+
+
+class FakeInventory:
+    """Stock of N tickets: reserve holds one, release returns it (idempotent by order_id)."""
+
+    def __init__(self, tickets):
+        self.available = tickets
+        self.held = set()
+
+    async def reserve(self, order_id, event_id, quantity):
+        if order_id in self.held:
+            return successful_reservation(order_id, event_id, quantity)
+        if self.available < quantity:
+            return inventory_response(409, {"detail": {"code": "INSUFFICIENT_STOCK"}})
+        self.available -= quantity
+        self.held.add(order_id)
+        return successful_reservation(order_id, event_id, quantity)
+
+    async def release(self, order_id):
+        if order_id in self.held:
+            self.held.discard(order_id)
+            self.available += 1
+        return httpx.Response(
+            200, json={"order_id": str(order_id), "status": "RELEASED"},
+            request=httpx.Request("POST", "http://inventory:8005/inventory/release"),
+        )
+
+
+@pytest.mark.asyncio
+async def test_no_stock_waits_for_inflight_saga_that_releases(database, order_data):
+    inventory = FakeInventory(1)
+    paying = asyncio.Event()
+    decline = asyncio.Event()
+    calls = 0
+
+    async def pay(*args, **kwargs):
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            paying.set()
+            await decline.wait()
+            return payment_response(422, {"detail": "Payment rejected"})
+        return payment_response(201, {"status": "SUCCESS"})
+
+    with (
+        patch("services.saga_orchestrator.reserve_inventory", inventory.reserve),
+        patch("services.saga_orchestrator.release_inventory", inventory.release),
+        patch("services.saga_orchestrator.process_payment", pay),
+    ):
+        first = asyncio.create_task(create_order(OrderCreate(**{**order_data, "quantity": 1})))
+        await asyncio.wait_for(paying.wait(), 2)
+        second = asyncio.create_task(create_order(OrderCreate(**{**order_data, "quantity": 1})))
+        await asyncio.sleep(0.05)
+        # The ticket is held by a Saga that may still compensate: not a definitive 409.
+        assert not second.done()
+        decline.set()
+        first_result = await asyncio.wait_for(first, 2)
+        second_result = await asyncio.wait_for(second, 2)
+
+    assert first_result.status_code == 502
+    assert second_result.status == OrderStatus.CONFIRMED
+
+
+@pytest.mark.asyncio
+async def test_no_stock_is_definitive_when_nothing_else_is_in_flight(database, order_data):
+    inventory = FakeInventory(0)
+    pay = AsyncMock()
+
+    with (
+        patch("services.saga_orchestrator.reserve_inventory", inventory.reserve),
+        patch("services.saga_orchestrator.process_payment", pay),
+    ):
+        response = await asyncio.wait_for(create_order(OrderCreate(**{**order_data, "quantity": 1})), 2)
+
+    assert response.status_code == 409
+    pay.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_no_stock_after_confirmed_saga_is_rejected_once_it_finishes(database, order_data):
+    inventory = FakeInventory(1)
+    paying = asyncio.Event()
+    resume = asyncio.Event()
+
+    async def pay(*args, **kwargs):
+        paying.set()
+        await resume.wait()
+        return payment_response(201, {"status": "SUCCESS"})
+
+    with (
+        patch("services.saga_orchestrator.reserve_inventory", inventory.reserve),
+        patch("services.saga_orchestrator.process_payment", pay),
+    ):
+        first = asyncio.create_task(create_order(OrderCreate(**{**order_data, "quantity": 1})))
+        await asyncio.wait_for(paying.wait(), 2)
+        second = asyncio.create_task(create_order(OrderCreate(**{**order_data, "quantity": 1})))
+        await asyncio.sleep(0.05)
+        assert not second.done()
+        resume.set()
+        assert (await asyncio.wait_for(first, 2)).status == OrderStatus.CONFIRMED
+        assert (await asyncio.wait_for(second, 2)).status_code == 409
+
+
+@pytest.mark.asyncio
+async def test_burst_of_orders_confirms_exactly_the_available_tickets(database, order_data):
+    tickets, requests = 5, 40
+    inventory = FakeInventory(tickets)
+    approved = 0
+
+    async def pay(*args, **kwargs):
+        nonlocal approved
+        await asyncio.sleep(0)
+        # Decline the first requests - tickets payments, approve the rest.
+        if approved < requests - tickets:
+            approved += 1
+            return payment_response(422, {"detail": "Payment rejected"})
+        return payment_response(201, {"status": "SUCCESS"})
+
+    with (
+        patch("services.saga_orchestrator.reserve_inventory", inventory.reserve),
+        patch("services.saga_orchestrator.release_inventory", inventory.release),
+        patch("services.saga_orchestrator.process_payment", pay),
+        patch("main.MAX_CHECKOUTS_PER_EVENT", 5),
+    ):
+        results = await asyncio.wait_for(asyncio.gather(*[
+            create_order(OrderCreate(**{**order_data, "quantity": 1})) for _ in range(requests)
+        ]), 10)
+
+    confirmed = [r for r in results if getattr(r, "status", None) == OrderStatus.CONFIRMED]
+    stock_errors = [r for r in results if getattr(r, "status_code", None) == 409]
+    assert len(confirmed) == tickets
+    assert len(stock_errors) == 0
+    assert inventory.available == 0
