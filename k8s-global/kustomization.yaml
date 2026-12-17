@@ -18,6 +18,9 @@ configMapGenerator:
   - name: catalog-events
     files:
       - catalog/events.json
+  - name: queue-metrics
+    files:
+      - notification/queue_metrics.py
 
 labels:
   - pairs:
@@ -25,6 +28,13 @@ labels:
     includeTemplates: true
 
 patches:
+  - target:
+      kind: Deployment
+      name: notification
+    patch: |-
+      - op: copy
+        from: /spec/template/spec/containers/0/image
+        path: /spec/template/spec/containers/1/image
   - target:
       kind: Deployment
     patch: |-

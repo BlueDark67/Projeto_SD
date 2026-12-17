@@ -20,7 +20,7 @@ spec:
           resources:
             requests: {cpu: 50m, memory: 96Mi}
             limits: {cpu: 150m, memory: 256Mi}
-          env:
+          env: &rabbitmq
             - name: RABBITMQ_USER
               valueFrom:
                 secretKeyRef: {name: grupo05-user-user-credentials, key: username}
@@ -30,6 +30,24 @@ spec:
             - name: RABBITMQ_URL
               value: "amqp://$(RABBITMQ_USER):$(RABBITMQ_PASSWORD)@rabbitmq.rabbitmq-system.svc.cluster.local:5672/%2Fgrupo05"
             - {name: RABBITMQ_QUEUE, value: order_created}
+        - name: queue-metrics
+          # O Kustomize reutiliza a imagem do Notification, incluindo o aio-pika.
+          command: [python, /metrics/queue_metrics.py]
+          env: *rabbitmq
+          ports:
+            - {name: queue, containerPort: 9101}
+          resources:
+            requests: {cpu: 10m, memory: 48Mi}
+            limits: {cpu: 100m, memory: 96Mi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities: {drop: ["ALL"]}
+          volumeMounts:
+            - {name: queue-metrics, mountPath: /metrics, readOnly: true}
+      volumes:
+        - name: queue-metrics
+          configMap:
+            name: queue-metrics
 ---
 apiVersion: v1
 kind: Service
@@ -42,3 +60,4 @@ spec:
   selector: {app: notification}
   ports:
     - {name: http, port: 8003, targetPort: http}
+    - {name: queue, port: 9101, targetPort: queue}
