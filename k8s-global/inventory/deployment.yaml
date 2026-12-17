@@ -2,120 +2,43 @@ apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: inventory
-  namespace: grupo05
 spec:
   replicas: 1
   strategy:
     type: Recreate
   selector:
-    matchLabels:
-      app: inventory
+    matchLabels: {app: inventory}
   template:
     metadata:
-      labels:
-        app: inventory
-        storage-group: inventory-payment
+      labels: {app: inventory}
     spec:
-      enableServiceLinks: false
-      securityContext:
-        runAsNonRoot: true
-        seccompProfile:
-          type: RuntimeDefault
-        runAsUser: 10001
-        runAsGroup: 10001
-        fsGroup: 10001
-        fsGroupChangePolicy: OnRootMismatch
-      # The shared ReadWriteOnce claim can be mounted by both pods on one node.
-      affinity:
-        podAffinity:
-          requiredDuringSchedulingIgnoredDuringExecution:
-            - labelSelector:
-                matchLabels:
-                  storage-group: inventory-payment
-              topologyKey: kubernetes.io/hostname
-      initContainers:
-        - name: prepare-inventory-data
-          image: busybox:1.37.0
-          securityContext:
-            allowPrivilegeEscalation: false
-            capabilities:
-              drop:
-                - ALL
-          command:
-            - sh
-            - -ec
-            - |
-              mkdir -p /data/inventory
-              # Preserve the old SQLite files when upgrading. Recreate stops
-              # the previous Inventory pod before this container starts.
-              for file in inventory.db inventory.db-wal inventory.db-shm inventory.db-journal; do
-                if [ -e "/data/$file" ] && [ -e "/data/inventory/$file" ]; then
-                  echo "Inventory database file exists in both locations: $file" >&2
-                  exit 1
-                fi
-              done
-              for file in inventory.db inventory.db-wal inventory.db-shm inventory.db-journal; do
-                if [ -e "/data/$file" ]; then
-                  mv "/data/$file" "/data/inventory/$file"
-                fi
-              done
-          resources:
-            requests:
-              cpu: 10m
-              memory: 16Mi
-            limits:
-              cpu: 50m
-              memory: 32Mi
-          volumeMounts:
-            - name: inventory-data
-              mountPath: /data
       containers:
         - name: inventory
           image: ghcr.io/bluedark67/ticketmei-inventory:sha-0adbb37c5bd660a1f06aeadf588be2925787f5cc
-          imagePullPolicy: IfNotPresent
           ports:
-            - name: http
-              containerPort: 8005
-          envFrom:
-            - configMapRef:
-                name: inventory-config
-          securityContext:
-            allowPrivilegeEscalation: false
-            capabilities:
-              drop:
-                - ALL
+            - {name: http, containerPort: 8005}
           resources:
-            requests:
-              cpu: 60m
-              memory: 128Mi
-            limits:
-              cpu: 150m
-              memory: 256Mi
+            requests: {cpu: 70m, memory: 112Mi}
+            limits: {cpu: 200m, memory: 256Mi}
+          env:
+            - {name: CATALOG_URL, value: "http://catalog:8001"}
+            - {name: SQLITE_JOURNAL_MODE, value: "DELETE"}
+            - {name: INVENTORY_DATABASE_PATH, value: "/data/inventory.db"}
           volumeMounts:
-            - name: inventory-data
-              mountPath: /var/lib/inventory
-              subPath: inventory
-          startupProbe:
-            httpGet:
-              path: /metrics
-              port: http
-            periodSeconds: 2
-            timeoutSeconds: 2
-            failureThreshold: 30
-          readinessProbe:
-            httpGet:
-              path: /metrics
-              port: http
-            periodSeconds: 5
-            timeoutSeconds: 2
-          livenessProbe:
-            httpGet:
-              path: /metrics
-              port: http
-            periodSeconds: 10
-            timeoutSeconds: 3
-            failureThreshold: 5
+            - {name: data, mountPath: /data, subPath: inventory}
       volumes:
-        - name: inventory-data
+        - name: data
           persistentVolumeClaim:
-            claimName: inventory-data
+            claimName: ticketmei-data
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: inventory
+  labels:
+    app: inventory
+    ticketmei-metrics: enabled
+spec:
+  selector: {app: inventory}
+  ports:
+    - {name: http, port: 8005, targetPort: http}

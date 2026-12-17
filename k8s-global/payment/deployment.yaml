@@ -2,103 +2,42 @@ apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: payment
-  namespace: grupo05
 spec:
   replicas: 1
   strategy:
     type: Recreate
   selector:
-    matchLabels:
-      app: payment
+    matchLabels: {app: payment}
   template:
     metadata:
-      labels:
-        app: payment
-        storage-group: inventory-payment
+      labels: {app: payment}
     spec:
-      enableServiceLinks: false
-      securityContext:
-        runAsNonRoot: true
-        seccompProfile:
-          type: RuntimeDefault
-        runAsUser: 10001
-        runAsGroup: 10001
-        fsGroup: 10001
-        fsGroupChangePolicy: OnRootMismatch
-      # The shared ReadWriteOnce claim can be mounted by both pods on one node.
-      affinity:
-        podAffinity:
-          requiredDuringSchedulingIgnoredDuringExecution:
-            - labelSelector:
-                matchLabels:
-                  storage-group: inventory-payment
-              topologyKey: kubernetes.io/hostname
-      initContainers:
-        - name: prepare-payment-data
-          image: busybox:1.37.0
-          securityContext:
-            allowPrivilegeEscalation: false
-            capabilities:
-              drop:
-                - ALL
-          command: ["sh", "-ec", "mkdir -p /data/payment"]
-          resources:
-            requests:
-              cpu: 10m
-              memory: 16Mi
-            limits:
-              cpu: 50m
-              memory: 32Mi
-          volumeMounts:
-            - name: payment-data
-              mountPath: /data
       containers:
         - name: payment
           image: ghcr.io/bluedark67/ticketmei-payment:sha-8f0800fe0d58793c8b0c7f09bdb709a48d9a1cf3
-          imagePullPolicy: IfNotPresent
           ports:
-            - name: http
-              containerPort: 8004
-          envFrom:
-            - configMapRef:
-                name: payment-config
-          securityContext:
-            allowPrivilegeEscalation: false
-            capabilities:
-              drop:
-                - ALL
+            - {name: http, containerPort: 8004}
           resources:
-            requests:
-              cpu: 60m
-              memory: 128Mi
-            limits:
-              cpu: 150m
-              memory: 256Mi
+            requests: {cpu: 70m, memory: 112Mi}
+            limits: {cpu: 200m, memory: 256Mi}
+          env:
+            - {name: SQLITE_JOURNAL_MODE, value: "DELETE"}
+            - {name: PAYMENT_DATABASE_PATH, value: "/data/payments.db"}
           volumeMounts:
-            - name: payment-data
-              mountPath: /var/lib/payment
-              subPath: payment
-          startupProbe:
-            httpGet:
-              path: /metrics
-              port: http
-            periodSeconds: 2
-            timeoutSeconds: 2
-            failureThreshold: 30
-          readinessProbe:
-            httpGet:
-              path: /metrics
-              port: http
-            periodSeconds: 5
-            timeoutSeconds: 2
-          livenessProbe:
-            httpGet:
-              path: /metrics
-              port: http
-            periodSeconds: 10
-            timeoutSeconds: 3
-            failureThreshold: 5
+            - {name: data, mountPath: /data, subPath: payment}
       volumes:
-        - name: payment-data
+        - name: data
           persistentVolumeClaim:
-            claimName: inventory-data
+            claimName: ticketmei-data
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: payment
+  labels:
+    app: payment
+    ticketmei-metrics: enabled
+spec:
+  selector: {app: payment}
+  ports:
+    - {name: http, port: 8004, targetPort: http}

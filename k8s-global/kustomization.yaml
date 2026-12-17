@@ -1,0 +1,66 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: grupo05
+
+resources:
+  - gateway/deployment.yaml
+  - catalog/deployment.yaml
+  - order/deployment.yaml
+  - notification/deployment.yaml
+  - inventory/deployment.yaml
+  - payment/deployment.yaml
+  - redis/deployment.yaml
+  - storage.yaml
+  - network.yaml
+  - monitoring.yaml
+
+configMapGenerator:
+  - name: catalog-events
+    files:
+      - catalog/events.json
+
+labels:
+  - pairs:
+      app.kubernetes.io/part-of: ticketmei
+    includeTemplates: true
+
+patches:
+  - target:
+      kind: Deployment
+    patch: |-
+      - op: add
+        path: /spec/template/spec/automountServiceAccountToken
+        value: false
+      - op: add
+        path: /spec/template/spec/enableServiceLinks
+        value: false
+      - op: add
+        path: /spec/template/spec/securityContext
+        value:
+          runAsNonRoot: true
+          runAsUser: 10001
+          runAsGroup: 10001
+          fsGroup: 10001
+          seccompProfile: {type: RuntimeDefault}
+      - op: add
+        path: /spec/template/spec/containers/0/securityContext
+        value:
+          allowPrivilegeEscalation: false
+          capabilities: {drop: ["ALL"]}
+  - target:
+      kind: Deployment
+      name: api-gateway|catalog|order|notification|inventory|payment
+    patch: |-
+      - op: add
+        path: /spec/template/spec/containers/0/readinessProbe
+        value:
+          httpGet: {path: /metrics, port: http}
+          periodSeconds: 5
+          timeoutSeconds: 3
+      - op: add
+        path: /spec/template/spec/containers/0/livenessProbe
+        value:
+          httpGet: {path: /metrics, port: http}
+          initialDelaySeconds: 60
+          periodSeconds: 15
+          timeoutSeconds: 5

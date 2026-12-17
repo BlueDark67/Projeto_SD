@@ -2,123 +2,60 @@ apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: order
-  namespace: grupo05
 spec:
   replicas: 1
   strategy:
     type: Recreate
   selector:
-    matchLabels:
-      app: order
+    matchLabels: {app: order}
   template:
     metadata:
-      labels:
-        app: order
+      labels: {app: order}
     spec:
-      enableServiceLinks: false
-      securityContext:
-        runAsNonRoot: true
-        runAsUser: 10001
-        runAsGroup: 10001
-        seccompProfile:
-          type: RuntimeDefault
-        fsGroup: 10001
-        fsGroupChangePolicy: OnRootMismatch
       containers:
         - name: order
           image: ghcr.io/bluedark67/ticketmei-order:sha-8f0800fe0d58793c8b0c7f09bdb709a48d9a1cf3
-          imagePullPolicy: IfNotPresent
-          securityContext:
-            allowPrivilegeEscalation: false
-            capabilities:
-              drop:
-                - ALL
           ports:
-            - name: http
-              containerPort: 8002
+            - {name: http, containerPort: 8002}
+          resources:
+            requests: {cpu: 100m, memory: 160Mi}
+            limits: {cpu: 350m, memory: 384Mi}
           env:
-            - name: SQLITE_JOURNAL_MODE
-              value: DELETE
-            - name: RABBITMQ_HOST
-              value: rabbitmq.rabbitmq-system.svc.cluster.local
             - name: RABBITMQ_USER
               valueFrom:
-                secretKeyRef:
-                  name: grupo05-user-user-credentials
-                  key: username
+                secretKeyRef: {name: grupo05-user-user-credentials, key: username}
             - name: RABBITMQ_PASSWORD
               valueFrom:
-                secretKeyRef:
-                  name: grupo05-user-user-credentials
-                  key: password
+                secretKeyRef: {name: grupo05-user-user-credentials, key: password}
             - name: RABBITMQ_URL
-              value: "amqp://$(RABBITMQ_USER):$(RABBITMQ_PASSWORD)@$(RABBITMQ_HOST):5672/%2Fgrupo05"
-            - name: RABBITMQ_QUEUE
-              value: "order_created"
-            - name: RABBITMQ_EXCHANGE
-              value: "orders.exchange"
-            - name: RABBITMQ_ROUTING_KEY
-              value: "order.created"
-            - name: OUTBOX_POLL_INTERVAL
-              value: "10"
-            - name: OUTBOX_DISPATCH_TIMEOUT
-              value: "8"
-            - name: MAX_TICKETS_PER_ORDER
-              value: "10"
-            - name: CATALOG_URL
-              value: http://catalog:8001
-            - name: ORDER_DATABASE_PATH
-              value: /var/lib/order/orders.db
-            - name: PAYMENT_URL
-              value: http://payment:8004
-            - name: INVENTORY_URL
-              value: http://inventory:8005
-            # Retry with jitter and circuit breaker limits (Order -> Payment).
-            - name: PAYMENT_TIMEOUT
-              value: "5.0"
-            - name: PAYMENT_MAX_ATTEMPTS
-              value: "3"
-            - name: PAYMENT_RETRY_BASE_DELAY
-              value: "0.2"
-            - name: PAYMENT_RETRY_MAX_DELAY
-              value: "2.0"
-            - name: CB_FAILURE_THRESHOLD
-              value: "3"
-            - name: CB_RECOVERY_TIMEOUT
-              value: "15"
-            # Must stay below PAYMENT_TIMEOUT (see docker-compose.yml).
-            - name: CB_LATENCY_THRESHOLD
-              value: "2"
-          resources:
-            requests:
-              cpu: 70m
-              memory: 128Mi
-            limits:
-              cpu: 150m
-              memory: 256Mi
+              value: "amqp://$(RABBITMQ_USER):$(RABBITMQ_PASSWORD)@rabbitmq.rabbitmq-system.svc.cluster.local:5672/%2Fgrupo05"
+            - {name: RABBITMQ_QUEUE, value: order_created}
+            - {name: CATALOG_URL, value: "http://catalog:8001"}
+            - {name: INVENTORY_URL, value: "http://inventory:8005"}
+            - {name: PAYMENT_URL, value: "http://payment:8004"}
+            - {name: MAX_TICKETS_PER_ORDER, value: "4"}
+            - {name: PAYMENT_TIMEOUT, value: "5"}
+            - {name: PAYMENT_MAX_ATTEMPTS, value: "3"}
+            - {name: CB_FAILURE_THRESHOLD, value: "3"}
+            - {name: CB_RECOVERY_TIMEOUT, value: "15"}
+            - {name: CB_LATENCY_THRESHOLD, value: "2"}
+            - {name: SQLITE_JOURNAL_MODE, value: "DELETE"}
+            - {name: ORDER_DATABASE_PATH, value: "/data/orders.db"}
           volumeMounts:
-            - name: order-data
-              mountPath: /var/lib/order
-          startupProbe:
-            httpGet:
-              path: /metrics
-              port: http
-            periodSeconds: 2
-            timeoutSeconds: 2
-            failureThreshold: 30
-          readinessProbe:
-            httpGet:
-              path: /metrics
-              port: http
-            periodSeconds: 5
-            timeoutSeconds: 2
-          livenessProbe:
-            httpGet:
-              path: /metrics
-              port: http
-            periodSeconds: 10
-            timeoutSeconds: 2
+            - {name: data, mountPath: /data, subPath: order}
       volumes:
-        - name: order-data
+        - name: data
           persistentVolumeClaim:
-            claimName: order-data
+            claimName: ticketmei-data
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: order
+  labels:
+    app: order
+    ticketmei-metrics: enabled
+spec:
+  selector: {app: order}
+  ports:
+    - {name: http, port: 8002, targetPort: http}

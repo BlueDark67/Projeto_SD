@@ -1,0 +1,123 @@
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: ticketmei
+spec:
+  rules:
+    - host: grupo05.10.2.15.161.nip.io
+      http:
+        paths:
+          - path: /events
+            pathType: Prefix
+            backend:
+              service:
+                name: api-gateway
+                port: {number: 8000}
+          - path: /orders
+            pathType: Prefix
+            backend:
+              service:
+                name: api-gateway
+                port: {number: 8000}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: ticketmei-egress
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/part-of: ticketmei
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/part-of: ticketmei
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+      ports:
+        - {protocol: UDP, port: 53}
+        - {protocol: TCP, port: 53}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: ticketmei-rabbitmq
+spec:
+  podSelector:
+    matchExpressions:
+      - {key: app, operator: In, values: [order, notification]}
+  policyTypes: [Egress]
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: rabbitmq-system
+      ports:
+        - port: 5672
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: ticketmei-entry
+spec:
+  podSelector:
+    matchLabels: {app: api-gateway}
+  policyTypes: [Ingress]
+  ingress:
+    - ports:
+        - port: 8000
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: ticketmei-from-gateway
+spec:
+  podSelector:
+    matchExpressions:
+      - {key: app, operator: In, values: [catalog, order, redis]}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels: {app: api-gateway}
+      ports:
+        - port: 8001
+        - port: 8002
+        - port: 6379
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: ticketmei-from-order
+spec:
+  podSelector:
+    matchExpressions:
+      - {key: app, operator: In, values: [inventory, payment]}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels: {app: order}
+      ports:
+        - port: 8004
+        - port: 8005
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: ticketmei-catalog
+spec:
+  podSelector:
+    matchLabels: {app: catalog}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchExpressions:
+              - {key: app, operator: In, values: [order, inventory]}
+      ports:
+        - port: 8001

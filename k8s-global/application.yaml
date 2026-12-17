@@ -1,0 +1,20 @@
+# Registar uma vez no Argo CD da UMa. Este ficheiro fica fora da lista de recursos do Kustomize.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: grupo05-ticketmei
+spec:
+  project: grupo05
+  source:
+    repoURL: https://github.com/BlueDark67/Projeto_SD.git
+    targetRevision: main
+    path: k8s-global
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: grupo05
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - PruneLast=true

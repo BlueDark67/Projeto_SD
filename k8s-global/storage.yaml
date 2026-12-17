@@ -1,12 +1,12 @@
 apiVersion: v1
 kind: PersistentVolumeClaim
 metadata:
-  name: order-data
-  namespace: grupo05
+  name: ticketmei-data
+  annotations:
+    argocd.argoproj.io/sync-options: Prune=false,Delete=false
 spec:
   storageClassName: nfs-csi
-  accessModes:
-    - ReadWriteOnce
+  accessModes: [ReadWriteMany]
   resources:
     requests:
       storage: 1Gi
