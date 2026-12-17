@@ -11,6 +11,8 @@ const INVENTORY_URL = __ENV.INVENTORY_URL || 'http://inventory:8005';
 const VUS = 1000;
 const TICKETS = 20;
 const COMPENSATION_SAMPLES = VUS - TICKETS;
+// The burst drains in 30-40 s (measured); polling Order /metrics from 1000 VUs times out.
+const MIN_DRAIN_MS = 60000;
 const EXPECTED_CHECKOUT = http.expectedStatuses(201, 502);
 
 const confirmed = new Counter('saga_burst_confirmed');
@@ -165,8 +167,9 @@ export function purchaseBurst({ eventId, price, startAt }) {
     checkoutLatency.add(response.timings.duration, { outcome });
   }
 
-  // Give the burst time to drain before issuing the read-back traffic.
-  const readAt = startAt + 30000 + (exec.vu.idInTest % 100) * 50;
+  // Read back only after the burst drained: reads during it slow Order and Payment,
+  // which opens the circuit breaker and fails the remaining checkouts.
+  const readAt = startAt + MIN_DRAIN_MS + (exec.vu.idInTest % 100) * 50;
   if (Date.now() < readAt) sleep(Math.max(0, readAt - Date.now()) / 1000);
   const consistent = persistedStateMatches(body.order_id, eventId, email, outcome, price);
   compensated.add(Number(consistent && outcome === 'compensated'));
