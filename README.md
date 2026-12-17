@@ -441,7 +441,7 @@ Para demonstrar uma atualização automática:
 | POST | `/orders` | Aplica o rate limiter e encaminha para `Order /orders`. Devolve `503` se o Order estiver indisponível |
 | GET | `/metrics` | Métricas Prometheus |
 
-**Rate limiter.** O endpoint `POST /orders` está limitado a 5 pedidos por janela fixa de 60 segundos por IP de cliente. Um script Lua incrementa o contador no Redis e define o tempo de expiração de forma atómica. Acima do limite, o Gateway responde `429 Too Many Requests` com o cabeçalho `Retry-After`. Se o Redis estiver indisponível, responde `503`.
+**Rate limiter.** O endpoint `POST /orders` está limitado a 5 pedidos por janela de 1 segundo por IP de cliente. Um script Lua incrementa o contador no Redis e define o tempo de expiração de forma atómica. Acima do limite, o Gateway responde `429 Too Many Requests` com o cabeçalho `Retry-After`. Se o Redis estiver indisponível, responde `503`.
 
 | Variável | Omissão | Descrição |
 |---|---|---|
@@ -449,7 +449,7 @@ Para demonstrar uma atualização automática:
 | `ORDER_URL` | `http://localhost:8002` | URL do Order |
 | `REDIS_URL` | `redis://redis:6379/0` | URL do Redis |
 | `RATE_LIMIT_REQUESTS` | `5` | Pedidos permitidos por janela |
-| `RATE_LIMIT_WINDOW_SECONDS` | `60` | Duração da janela, em segundos |
+| `RATE_LIMIT_WINDOW_SECONDS` | `1` | Duração da janela, em segundos |
 
 | Métrica | Tipo | Labels |
 |---|---|---|
@@ -1014,12 +1014,12 @@ Os cenários correm em sequência (cerca de 6 min 30 s no total, abaixo do limit
 |---|---|---|---|---|
 | `events` | `GET /events` | 0 s | Rampa até 50 VUs, 4 min (2 min a subir, 1 min 30 s estável, 30 s a descer) | p95 < 10 s; mais de 99% de checks |
 | `orders` | `POST /orders` | 4 min 30 s | 1 VU, uma compra a cada 15 s, durante 1 min (4 compras) | p95 < 2 s; `201`, `CONFIRMED`, `order_id` e valores devolvidos |
-| `rate_limit` | `POST /orders` | 5 min 40 s | 6 pedidos em paralelo | Pelo menos um `429`; todas as respostas `422` ou `429` |
+| `rate_limit` | `POST /orders` | 5 min 40 s | 6 pedidos em paralelo e mais 1 após 1,1 s | Cinco `422` e um `429` na rajada, depois `422` |
 | `queue_burst` | `POST /orders` **direto no Order** | 5 min 55 s | 20 compras/s durante 30 s (600 compras) | Mais de 95% de respostas `201` `CONFIRMED` |
 
 O cenário `rate_limit` usa pedidos inválidos (`quantity: 0`). Os pedidos dentro do limite são rejeitados pelo Order com `422`, e o excedente pelo Gateway com `429`. Assim, o teste não cria compras.
 
-O cenário `queue_burst` serve para demonstrar o painel **Mensagens na fila order_created**. Em funcionamento normal a fila está sempre perto de 0: o Notification processa cerca de 10 mensagens/s (100 ms cada) e o rate limiter só deixa passar 5 compras por minuto pelo Gateway. Por isso, este cenário envia as compras diretamente ao Order, a cerca de 20/s. A fila sobe durante os 30 s da rajada e esvazia cerca de 30 s depois. O cenário só corre quando `ORDER_URL` está definido; o serviço `k6` do Compose define `ORDER_URL=http://order:8002`.
+O cenário `queue_burst` serve para demonstrar o painel **Mensagens na fila order_created**. Em funcionamento normal a fila está sempre perto de 0: o Notification processa cerca de 10 mensagens/s (100 ms cada) e o rate limiter só deixa passar 5 compras por segundo por IP pelo Gateway. Por isso, este cenário envia as compras diretamente ao Order, a cerca de 20/s. A fila sobe durante os 30 s da rajada e esvazia cerca de 30 s depois. O cenário só corre quando `ORDER_URL` está definido; o serviço `k6` do Compose define `ORDER_URL=http://order:8002`.
 
 Para correr o k6 contra o cluster, defina `BASE_URL`. Para incluir o `queue_burst`, abra primeiro um port-forward para o Order num terminal à parte (o `--address 0.0.0.0` permite ao contentor do k6 alcançá-lo) e defina também `ORDER_URL`:
 

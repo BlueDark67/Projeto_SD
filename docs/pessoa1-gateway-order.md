@@ -68,7 +68,7 @@ Configuração:
 
 REDIS_URL=redis://redis:6379/0
 RATE_LIMIT_REQUESTS=5
-RATE_LIMIT_WINDOW_SECONDS=60
+RATE_LIMIT_WINDOW_SECONDS=1
 
 O Redis guarda os contadores partilhados.
 
@@ -105,7 +105,7 @@ e dos restantes serviços de infraestrutura no cluster.
 
 - POST /orders válido: HTTP 202 — PASSOU
 - Compra com 11 bilhetes: HTTP 422 — PASSOU
-- Mais de 5 pedidos por minuto: HTTP 429 — PASSOU
+- Teste histórico com a janela anterior de 60 segundos: HTTP 429 — PASSOU
 - Publicação OrderCreated no RabbitMQ — PASSOU
 - Notification registou order_id e SENT — PASSOU
 - Redis PING — PONG

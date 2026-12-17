@@ -38,7 +38,7 @@ spec:
               value: "5"
 
             - name: RATE_LIMIT_WINDOW_SECONDS
-              value: "60"
+              value: "1"
           resources:
             requests:
               cpu: 100m

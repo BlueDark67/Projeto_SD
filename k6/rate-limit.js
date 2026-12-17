@@ -1,5 +1,5 @@
 import http from 'k6/http';
-import { check } from 'k6';
+import { check, sleep } from 'k6';
 import { BASE_URL, HEADERS, part1Options } from './common.js';
 
 export const options = part1Options('rate_limit', {
@@ -42,16 +42,20 @@ export function rateLimit() {
   const responses = http.batch(requests);
 
   check(responses, {
-    'burst is rejected with 429': (results) =>
-      results.some(
-        (response) => response.status === 429
-      ),
+    'five requests reach Order': (results) =>
+      results.filter((r) => r.status === 422).length === 5,
+    'one request is rate limited': (results) =>
+      results.filter((r) => r.status === 429).length === 1,
+  });
 
-    'burst responses are 422 or 429': (results) =>
-      results.every(
-        (response) =>
-          response.status === 422 ||
-          response.status === 429
-      ),
+  // A margem de 100 ms permite que a janela de um segundo expire no Redis.
+  sleep(1.1);
+  const retry = http.post(`${BASE_URL}/orders`, invalidOrder, {
+    headers: HEADERS,
+    tags: { type: 'rate_limit' },
+    responseCallback: http.expectedStatuses(422),
+  });
+  check(retry, {
+    'Order receives requests again after one second': (r) => r.status === 422,
   });
 }
