@@ -24,6 +24,8 @@ spec:
             - {name: CATALOG_URL, value: "http://catalog:8001"}
             - {name: ORDER_URL, value: "http://order:8002"}
             - {name: REDIS_URL, value: "redis://redis:6379/0"}
+            # O Traefik encaminha o IP de origem no cabeçalho X-Forwarded-For.
+            - {name: FORWARDED_ALLOW_IPS, value: "10.42.0.0/16"}
             - {name: RATE_LIMIT_REQUESTS, value: "5"}
             - {name: RATE_LIMIT_WINDOW_SECONDS, value: "1"}
 ---

@@ -1,0 +1,310 @@
+{
+  "id": null,
+  "uid": "grupo05-saga",
+  "title": "TicketMEI | Grupo05 | Sagas e inventário",
+  "tags": [
+    "grupo05",
+    "TicketMEI"
+  ],
+  "schemaVersion": 39,
+  "version": 1,
+  "timezone": "browser",
+  "refresh": "15s",
+  "time": {
+    "from": "now-1h",
+    "to": "now"
+  },
+  "panels": [
+    {
+      "id": 1,
+      "title": "Sagas no período",
+      "description": "Total estimado pelos contadores no intervalo selecionado.",
+      "type": "stat",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 16,
+        "h": 5
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "decimals": 0
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "sum(increase(saga_transactions_initiated_total{namespace=\"grupo05\",job=\"order\"}[$__range]))",
+          "legendFormat": "Iniciadas",
+          "instant": true,
+          "range": false,
+          "format": "time_series"
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "sum(increase(saga_transactions_success_total{namespace=\"grupo05\",job=\"order\"}[$__range]))",
+          "legendFormat": "Bem-sucedidas",
+          "instant": true,
+          "range": false,
+          "format": "time_series"
+        },
+        {
+          "refId": "C",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "sum(increase(saga_transactions_aborted_total{namespace=\"grupo05\",job=\"order\"}[$__range]))",
+          "legendFormat": "Abortadas",
+          "instant": true,
+          "range": false,
+          "format": "time_series"
+        }
+      ],
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ]
+        },
+        "graphMode": "none",
+        "textMode": "value_and_name"
+      }
+    },
+    {
+      "id": 2,
+      "title": "Taxa de sucesso das Sagas",
+      "description": "Sagas bem-sucedidas divididas pelas Sagas terminadas (bem-sucedidas ou abortadas). Fica sem valor quando nenhuma Saga termina no intervalo.",
+      "type": "stat",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 16,
+        "y": 0,
+        "w": 8,
+        "h": 5
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "sum(increase(saga_transactions_success_total{namespace=\"grupo05\",job=\"order\"}[$__range])) / (sum(increase(saga_transactions_success_total{namespace=\"grupo05\",job=\"order\"}[$__range])) + sum(increase(saga_transactions_aborted_total{namespace=\"grupo05\",job=\"order\"}[$__range])))",
+          "legendFormat": "Sucesso",
+          "instant": true,
+          "range": false,
+          "format": "time_series"
+        }
+      ],
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ]
+        },
+        "graphMode": "none",
+        "textMode": "value_and_name"
+      }
+    },
+    {
+      "id": 3,
+      "title": "Tentativas de compensação por resultado",
+      "description": "Cada tentativa é contabilizada, incluindo falhas que voltam a ser tentadas.",
+      "type": "stat",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 5,
+        "w": 24,
+        "h": 5
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short",
+          "decimals": 0
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "sum(increase(saga_compensations_executed_total{namespace=\"grupo05\",job=\"order\",outcome=\"success\"}[$__range]))",
+          "legendFormat": "Sucesso",
+          "instant": true,
+          "range": false,
+          "format": "time_series"
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "sum(increase(saga_compensations_executed_total{namespace=\"grupo05\",job=\"order\",outcome=\"failed\"}[$__range]))",
+          "legendFormat": "Falha",
+          "instant": true,
+          "range": false,
+          "format": "time_series"
+        }
+      ],
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ]
+        },
+        "graphMode": "none",
+        "textMode": "value_and_name"
+      }
+    },
+    {
+      "id": 4,
+      "title": "Latência p95 das Sagas",
+      "description": "Tempo desde a criação da Saga até à confirmação da compra ou ao fim da compensação, incluindo as esperas de recuperação.",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 10,
+        "w": 14,
+        "h": 12
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "histogram_quantile(0.95, sum by (le) (rate(saga_duration_seconds_bucket{namespace=\"grupo05\",job=\"order\",outcome=\"success\"}[$__rate_interval])))",
+          "legendFormat": "Bem-sucedidas",
+          "instant": false,
+          "range": true,
+          "format": "time_series"
+        },
+        {
+          "refId": "B",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "histogram_quantile(0.95, sum by (le) (rate(saga_duration_seconds_bucket{namespace=\"grupo05\",job=\"order\",outcome=\"compensated\"}[$__rate_interval])))",
+          "legendFormat": "Compensadas",
+          "instant": false,
+          "range": true,
+          "format": "time_series"
+        }
+      ],
+      "options": {
+        "legend": {
+          "showLegend": true,
+          "displayMode": "list",
+          "placement": "bottom"
+        }
+      }
+    },
+    {
+      "id": 5,
+      "title": "Stock disponível por evento",
+      "description": "Último valor recolhido para cada evento com stock registado no Inventory.",
+      "type": "table",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "prometheus"
+      },
+      "gridPos": {
+        "x": 14,
+        "y": 10,
+        "w": 10,
+        "h": 12
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "prometheus"
+          },
+          "expr": "min by (event_id) (inventory_available_tickets{namespace=\"grupo05\",job=\"inventory\"})",
+          "legendFormat": "",
+          "instant": true,
+          "range": false,
+          "format": "table"
+        }
+      ],
+      "options": {
+        "showHeader": true,
+        "sortBy": [
+          {
+            "displayName": "Bilhetes disponíveis",
+            "desc": false
+          }
+        ]
+      },
+      "transformations": [
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true
+            },
+            "indexByName": {
+              "event_id": 0,
+              "Value": 1
+            },
+            "renameByName": {
+              "event_id": "Evento",
+              "Value": "Bilhetes disponíveis"
+            }
+          }
+        }
+      ]
+    }
+  ]
+}
