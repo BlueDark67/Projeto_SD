@@ -26,7 +26,7 @@ spec:
         fsGroupChangePolicy: OnRootMismatch
       containers:
         - name: order
-          image: ghcr.io/bluedark67/ticketmei-order:sha-292361c3556a27467e3494933f6233b1c3ead6d1
+          image: ghcr.io/bluedark67/ticketmei-order:sha-8f0800fe0d58793c8b0c7f09bdb709a48d9a1cf3
           imagePullPolicy: IfNotPresent
           securityContext:
             allowPrivilegeEscalation: false
