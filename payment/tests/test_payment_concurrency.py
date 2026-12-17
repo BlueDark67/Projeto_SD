@@ -273,5 +273,46 @@ class ConcurrencyTests(unittest.IsolatedAsyncioTestCase):
         self.assertCountEqual([status for _, status in self.attempts()], ["FAILED", "SUCCESS"])
 
 
+class WriteSerializationTests(unittest.TestCase):
+    def test_writers_queue_on_a_process_lock_instead_of_sqlite_busy_wait(self):
+        # SQLite's busy handler is unfair: with 20 writers one request waited 3 s and
+        # the Order circuit breaker (2 s limit) opened. Writers must wait on a lock.
+        with tempfile.TemporaryDirectory() as directory:
+            repository = PaymentsRepository(Path(directory) / "payments.db")
+            repository.initialize()
+
+            with repository._connection() as connection:
+                with repository._transaction(connection):
+                    self.assertTrue(repository._write_lock.locked())
+                self.assertFalse(repository._write_lock.locked())
+
+            with repository._connection() as connection:
+                with self.assertRaises(RuntimeError):
+                    with repository._transaction(connection):
+                        raise RuntimeError("boom")
+                self.assertFalse(repository._write_lock.locked())
+
+    def test_concurrent_payments_all_complete(self):
+        with tempfile.TemporaryDirectory() as directory:
+            repository = PaymentsRepository(Path(directory) / "payments.db")
+            repository.initialize()
+            order_ids = [uuid4() for _ in range(40)]
+            errors = []
+
+            def write(order_id):
+                try:
+                    repository.associate_order(order_id, "10.00")
+                except Exception as error:  # pragma: no cover - failure path
+                    errors.append(error)
+
+            threads = [threading.Thread(target=write, args=(order_id,)) for order_id in order_ids]
+            for thread in threads:
+                thread.start()
+            for thread in threads:
+                thread.join()
+
+            self.assertEqual(errors, [])
+
+
 if __name__ == "__main__":
     unittest.main()

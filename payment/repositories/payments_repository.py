@@ -1,5 +1,6 @@
 import os
 import sqlite3
+import threading
 from contextlib import contextmanager
 from pathlib import Path
 from uuid import UUID
@@ -19,6 +20,9 @@ class PaymentsRepository:
         self.journal_mode = os.getenv("SQLITE_JOURNAL_MODE", "WAL").upper()
         if self.journal_mode not in {"DELETE", "WAL"}:
             raise ValueError("SQLITE_JOURNAL_MODE must be DELETE or WAL")
+        # Writers of this process queue here instead of spinning in SQLite's busy
+        # handler, whose unfair back-off gave multi-second waits under 20 writers.
+        self._write_lock = threading.Lock()
 
     @contextmanager
     def _connection(self):
@@ -34,13 +38,14 @@ class PaymentsRepository:
 
     @contextmanager
     def _transaction(self, connection):
-        connection.execute("BEGIN IMMEDIATE")
-        try:
-            yield
-            connection.commit()
-        except BaseException:
-            connection.rollback()
-            raise
+        with self._write_lock:
+            connection.execute("BEGIN IMMEDIATE")
+            try:
+                yield
+                connection.commit()
+            except BaseException:
+                connection.rollback()
+                raise
 
     def initialize(self) -> None:
         self.database_path.parent.mkdir(parents=True, exist_ok=True)
