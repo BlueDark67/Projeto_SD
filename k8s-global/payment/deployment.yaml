@@ -54,7 +54,7 @@ spec:
               mountPath: /data
       containers:
         - name: payment
-          image: ghcr.io/bluedark67/ticketmei-payment:sha-0adbb37c5bd660a1f06aeadf588be2925787f5cc
+          image: ghcr.io/bluedark67/ticketmei-payment:sha-102fcd1b64b349ef56141f82e6292122c376643d
           imagePullPolicy: IfNotPresent
           ports:
             - name: http
