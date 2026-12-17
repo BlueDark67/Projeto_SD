@@ -131,6 +131,60 @@ class CircuitBreakerTests(unittest.IsolatedAsyncioTestCase):
         )
 
 
+class OpenReasonLoggingTests(unittest.IsolatedAsyncioTestCase):
+    """Cada abertura do circuito regista o motivo, para diagnosticar rajadas."""
+
+    async def test_logs_exception_type_when_failures_open_the_circuit(self):
+        breaker = CircuitBreaker(failure_threshold=1)
+
+        async def failing():
+            raise ConnectionError("Payment unavailable")
+
+        with self.assertLogs("resilience.circuit_breaker", "WARNING") as logs:
+            with self.assertRaises(ConnectionError):
+                await breaker.execute(failing)
+
+        self.assertIn("opened", logs.output[0])
+        self.assertIn("ConnectionError", logs.output[0])
+
+    async def test_logs_duration_when_a_slow_response_opens_the_circuit(self):
+        now = [0.0]
+        breaker = CircuitBreaker(failure_threshold=1, latency_threshold=1.0)
+
+        async def slow():
+            now[0] += 2.5
+            return "ok"
+
+        with patch("resilience.circuit_breaker.time", SimpleNamespace(monotonic=lambda: now[0])):
+            with self.assertLogs("resilience.circuit_breaker", "WARNING") as logs:
+                await breaker.execute(slow)
+
+        opened = [line for line in logs.output if "opened" in line]
+        self.assertEqual(len(opened), 1)
+        self.assertIn("slow response 2.50s", opened[0])
+
+    async def test_logs_slow_call_that_does_not_open_the_circuit(self):
+        now = [0.0]
+        breaker = CircuitBreaker(failure_threshold=3, latency_threshold=1.0)
+
+        async def slow():
+            now[0] += 0.6  # acima de metade do limite, abaixo do limite
+            return "ok"
+
+        async def fast():
+            now[0] += 0.01
+            return "ok"
+
+        with patch("resilience.circuit_breaker.time", SimpleNamespace(monotonic=lambda: now[0])):
+            with self.assertLogs("resilience.circuit_breaker", "WARNING") as logs:
+                await breaker.execute(fast)
+                await breaker.execute(slow)
+
+        self.assertEqual(len(logs.output), 1)
+        self.assertIn("slow call 0.60s", logs.output[0])
+        self.assertEqual(breaker.state, CircuitState.CLOSED)
+
+
 class ConcurrencyCapTests(unittest.IsolatedAsyncioTestCase):
     """O limite de chamadas em simultaneo nao conta a espera como latencia."""
 

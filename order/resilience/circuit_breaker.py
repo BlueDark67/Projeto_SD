@@ -1,5 +1,6 @@
 
 import asyncio
+import logging
 import os
 import time
 
@@ -13,6 +14,8 @@ from monitoring.metrics import (
 
 
 T = TypeVar("T")
+
+logger = logging.getLogger(__name__)
 
 
 class CircuitState(IntEnum):
@@ -88,7 +91,13 @@ class CircuitBreaker:
             new_state.value
         )
 
-    def _open(self) -> None:
+    def _open(self, reason: str) -> None:
+
+        logger.warning(
+            "Circuit breaker opened: %s (failure_count=%s)",
+            reason,
+            self.failure_count,
+        )
 
         self._set_state(
             CircuitState.OPEN
@@ -178,13 +187,15 @@ class CircuitBreaker:
                 time.monotonic() - started_at
             )
 
-        except BaseException:
+        except BaseException as error:
+
+            reason = f"{type(error).__name__} after {time.monotonic() - started_at:.2f}s"
 
             async with self.lock:
 
                 if started_state == CircuitState.HALF_OPEN:
 
-                    self._open()
+                    self._open(f"half-open probe failed: {reason}")
 
                 elif self.state == CircuitState.CLOSED:
 
@@ -194,7 +205,7 @@ class CircuitBreaker:
                         self.failure_count
                         >= self.failure_threshold
                     ):
-                        self._open()
+                        self._open(reason)
 
             raise
 
@@ -205,11 +216,24 @@ class CircuitBreaker:
                 slow_response = (
                     elapsed > self.latency_threshold
                 )
+                slow_reason = (
+                    f"slow response {elapsed:.2f}s "
+                    f"(limit {self.latency_threshold:.2f}s)"
+                )
+
+                # Chamadas perto do limite ajudam a ver quando e porque o circuito abre.
+                if elapsed > self.latency_threshold / 2:
+                    logger.warning(
+                        "Payment slow call %.2fs (limit %.2fs, state %s)",
+                        elapsed,
+                        self.latency_threshold,
+                        self.state.name,
+                    )
 
                 if started_state == CircuitState.HALF_OPEN:
 
                     if slow_response:
-                        self._open()
+                        self._open(f"half-open probe: {slow_reason}")
 
                     else:
                         self._close()
@@ -224,7 +248,7 @@ class CircuitBreaker:
                             self.failure_count
                             >= self.failure_threshold
                         ):
-                            self._open()
+                            self._open(slow_reason)
 
                     else:
                         self.failure_count = 0
