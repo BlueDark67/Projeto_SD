@@ -60,6 +60,8 @@ O UUID mantém-se nas tentativas da mesma compra. Voltar a enviar POST /orders i
 
 Payment só simula e persiste pagamentos. Não muda o estado de Order, não publica no RabbitMQ e não confirma a compra. Order só responde 201/CONFIRMED e publica OrderCreated após sucesso válido. O 503 com `{"error":"Payment system unavailable, try again later"}` é produzido por Order quando o CB está OPEN.
 
+Falta de stock (Order e Inventory): um 409 `INSUFFICIENT_STOCK` só é definitivo quando nenhuma outra Saga do mesmo evento está em curso, porque uma compensação pode devolver o bilhete. Com outras Sagas em curso, o Order espera que uma termine (`STOCK_WAIT_SECONDS`, 30 s) e repete a reserva, que é idempotente por `order_id`; o Payment não é chamado enquanto não houver reserva.
+
 Pagamento concluído em Payment seguido de falha ao persistir Order ou publicar RabbitMQ não deve provocar nova cobrança. Repetir o pagamento com a mesma referência recupera SUCCESS. O tratamento do estado/publicação nesse caso deve ser explicado pela Pessoa 1; o roteiro não presume transação atómica entre SQLite de Order e RabbitMQ.
 
 ## 3. Checklist antes de executar o roteiro

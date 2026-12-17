@@ -1,5 +1,6 @@
 
 import asyncio
+import logging
 import os
 import time
 
@@ -13,6 +14,8 @@ from monitoring.metrics import (
 
 
 T = TypeVar("T")
+
+logger = logging.getLogger(__name__)
 
 
 class CircuitState(IntEnum):
@@ -32,7 +35,13 @@ class CircuitBreaker:
         failure_threshold: int = 3,
         recovery_timeout: float = 15.0,
         latency_threshold: float = 5.0,
+        max_concurrency: int | None = None,
     ):
+        if max_concurrency is not None and max_concurrency < 1:
+            raise ValueError(
+                "max_concurrency must be positive"
+            )
+
         if failure_threshold < 1:
             raise ValueError(
                 "failure_threshold must be positive"
@@ -59,6 +68,14 @@ class CircuitBreaker:
         self.half_open_in_flight = False
         self.lock = asyncio.Lock()
 
+        # Limita as chamadas em simultaneo ao servico protegido. A espera por
+        # uma vaga nao conta como latencia: so o tempo da chamada e medido.
+        self._slots = (
+            asyncio.Semaphore(max_concurrency)
+            if max_concurrency is not None
+            else None
+        )
+
         circuit_breaker_state.set(
             CircuitState.CLOSED.value
         )
@@ -74,7 +91,13 @@ class CircuitBreaker:
             new_state.value
         )
 
-    def _open(self) -> None:
+    def _open(self, reason: str) -> None:
+
+        logger.warning(
+            "Circuit breaker opened: %s (failure_count=%s)",
+            reason,
+            self.failure_count,
+        )
 
         self._set_state(
             CircuitState.OPEN
@@ -136,6 +159,24 @@ class CircuitBreaker:
 
             started_state = self.state
 
+        # Em HALF_OPEN so passa uma sonda; nao ha fila.
+        if self._slots is None or started_state != CircuitState.CLOSED:
+            return await self._call(operation, started_state)
+
+        async with self._slots:
+            # O circuito pode ter aberto enquanto esta chamada esperava a vaga:
+            # falhar depressa em vez de chamar um servico que ja se sabe em falha.
+            if self.state != CircuitState.CLOSED:
+                self._reject_request()
+
+            return await self._call(operation, started_state)
+
+    async def _call(
+        self,
+        operation: Callable[[], Awaitable[T]],
+        started_state: CircuitState,
+    ) -> T:
+
         started_at = time.monotonic()
 
         try:
@@ -146,13 +187,15 @@ class CircuitBreaker:
                 time.monotonic() - started_at
             )
 
-        except BaseException:
+        except BaseException as error:
+
+            reason = f"{type(error).__name__} after {time.monotonic() - started_at:.2f}s"
 
             async with self.lock:
 
                 if started_state == CircuitState.HALF_OPEN:
 
-                    self._open()
+                    self._open(f"half-open probe failed: {reason}")
 
                 elif self.state == CircuitState.CLOSED:
 
@@ -162,7 +205,7 @@ class CircuitBreaker:
                         self.failure_count
                         >= self.failure_threshold
                     ):
-                        self._open()
+                        self._open(reason)
 
             raise
 
@@ -173,11 +216,24 @@ class CircuitBreaker:
                 slow_response = (
                     elapsed > self.latency_threshold
                 )
+                slow_reason = (
+                    f"slow response {elapsed:.2f}s "
+                    f"(limit {self.latency_threshold:.2f}s)"
+                )
+
+                # Chamadas perto do limite ajudam a ver quando e porque o circuito abre.
+                if elapsed > self.latency_threshold / 2:
+                    logger.warning(
+                        "Payment slow call %.2fs (limit %.2fs, state %s)",
+                        elapsed,
+                        self.latency_threshold,
+                        self.state.name,
+                    )
 
                 if started_state == CircuitState.HALF_OPEN:
 
                     if slow_response:
-                        self._open()
+                        self._open(f"half-open probe: {slow_reason}")
 
                     else:
                         self._close()
@@ -192,7 +248,7 @@ class CircuitBreaker:
                             self.failure_count
                             >= self.failure_threshold
                         ):
-                            self._open()
+                            self._open(slow_reason)
 
                     else:
                         self.failure_count = 0
@@ -217,6 +273,14 @@ circuit_breaker = CircuitBreaker(
         os.getenv(
             "CB_LATENCY_THRESHOLD",
             "5"
+        )
+    ),
+    # Evita que uma rajada enfileire todas as chamadas no Payment (uma
+    # escrita SQLite de cada vez) e as faça parecer lentas ao circuito.
+    max_concurrency=int(
+        os.getenv(
+            "PAYMENT_MAX_CONCURRENCY",
+            "8"
         )
     ),
 )

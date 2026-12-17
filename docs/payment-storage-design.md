@@ -59,6 +59,7 @@ O montante fica fixado no primeiro pedido válido cuja associação seja persist
 - Inicializar `journal_mode=WAL` no arranque e verificar que foi aplicado.
 - Em cada ligação, configurar `foreign_keys=ON`, `synchronous=NORMAL` e timeout de espera de cinco segundos.
 - Usar `BEGIN IMMEDIATE` nas operações de escrita, com commit explícito em sucesso e rollback em erro.
+- Serializar as escritas do processo com um `threading.Lock` antes do `BEGIN IMMEDIATE`: com 20 escritores em simultâneo (limite de checkouts por evento no Order) o *busy handler* do SQLite não é justo e um pedido chegou a esperar 3 s, abrindo o circuit breaker (limite de 2 s). Medido com 1000 pagamentos e 20 em simultâneo: pior caso de 3,0 s para 0,33 s e débito de 64 para 110 pagamentos/s. O lock só cobre um processo (Payment corre com um worker).
 - Criar e fechar cada ligação na thread que executa a operação. Não partilhar ligações entre threads nem desativar a sua proteção de thread.
 - Executar as operações SQLite através de tarefas em threads, fora do event loop. Usar queries parametrizadas.
 - Manter todas as transações curtas. Não executar atrasos artificiais, esperas por locks ou simulação de pagamento dentro de uma transação.

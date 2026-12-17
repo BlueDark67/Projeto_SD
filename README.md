@@ -522,6 +522,8 @@ A compra guardada tem `order_id`, `customer_id`, `event_id`, `quantity`, `email`
 | `PAYMENT_RETRY_BASE_DELAY` / `PAYMENT_RETRY_MAX_DELAY` | `0.2` / `2.0` | Base e limite (s) do intervalo aleatório entre tentativas |
 | `CB_FAILURE_THRESHOLD` | `3` | Falhas ou respostas lentas consecutivas que abrem o circuito |
 | `CB_LATENCY_THRESHOLD` | `5` (`2` em Compose e Kubernetes) | Latência (s) a partir da qual uma resposta conta como falha; tem de ser inferior a `PAYMENT_TIMEOUT` |
+| `PAYMENT_MAX_CONCURRENCY` | `8` | Chamadas ao Payment em simultâneo. As restantes esperam uma vaga e essa espera não conta para `CB_LATENCY_THRESHOLD`. Se o circuito abrir durante a espera, a chamada falha logo sem contactar o Payment. Evita que uma rajada (por exemplo, 20 pagamentos ao mesmo tempo na Saga) faça as últimas chamadas parecer lentas e abra o circuito. |
+| `STOCK_WAIT_SECONDS` | `30` | Se o Inventory recusar por falta de stock mas existirem outras Sagas do mesmo evento em curso (podem ainda libertar bilhetes na compensação), o Order espera que uma termine (até este limite) e repete a reserva. Só devolve 409 quando nenhuma outra Saga do evento está em curso. |
 | `CB_RECOVERY_TIMEOUT` | `15` | Tempo (s) em OPEN antes de passar a HALF-OPEN |
 | `SAGA_RECOVERY_INTERVAL_SECONDS` | `10` | Intervalo (s) do worker de recuperação da Saga |
 | `SAGA_RESERVATION_RECOVERY_GRACE_SECONDS` | `60` | Carência (s) antes de retomar ou reconciliar uma Saga parada; deve exceder o tempo máximo de uma chamada ao Payment com retries |
@@ -1170,6 +1172,8 @@ O enunciado permite a utilização de ferramentas de IA, desde que identificadas
 | OpenAI Codex | Apoio ao desenvolvimento e à validação de Catalog, Notification e Payment (API, SQLite, idempotência, falhas, métricas, testes e contentor), aos manifestos anteriores e à preparação documental das integrações e do teste de carga; sem execução do novo ensaio k6 |
 | GitHub Copilot | Coautor dos commits automáticos de atualização das imagens em `k8s/` |
 | Claude Code | Análise da conformidade com o enunciado, importação do dashboard RabbitMQ-Overview, desenvolvimento dos testes k6 e documentação; desenvolvimento do serviço Inventory (contrato HTTP, código, testes, Dockerfile, script de carregamento de stock e documentação); endpoint de consulta `GET /payments/orders/{order_id}` do Payment, tratamento do circuito aberto e das falhas definitivas na Saga, e reconciliação de pagamentos desconhecidos e reservas paradas |
+
+Na correção da intermitência do teste k6 da Saga (17/12), o Claude Code apoiou o diagnóstico com logs e medições, a serialização das escritas SQLite no Payment (`payments_repository.py`), a espera por stock em Sagas concorrentes no Order e o ajuste do instante de leitura do teste `k6/saga.js`; os testes unitários e as 5 execuções do k6 foram executados localmente.
 
 OpenAI Codex apoiou a criação da estrutura FastAPI, modelos, validações, endpoint, persistência SQLite, testes, documentação e verificações locais das etapas 3–12. Também apoiou os roteiros das etapas 13.1–16.1 e a atualização dos READMEs; não executou o ensaio de carga nesta preparação.
 
