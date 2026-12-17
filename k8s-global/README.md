@@ -15,6 +15,8 @@ O Traefik encaminha apenas `/events` e `/orders` para o Gateway. Para testar sem
 
 O Gateway usa o IP encaminhado pelo Traefik para limitar as compras a cinco pedidos por segundo por IP. O Redis guarda os contadores temporários. O endereço de confiança do Uvicorn pressupõe a rede de pods `10.42.0.0/16` e a política de entrada identifica o Traefik em `kube-system`. Os serviços internos, as métricas e a configuração de falhas do Payment ficam fora do Ingress.
 
+**Limitação observada na rede da universidade.** Na mesma ligação, o sexto pedido em menos de um segundo devolveu 429 com `Retry-After: 1`. Em ligações separadas do mesmo cliente, o Gateway recebeu três IPs internos diferentes e os seis pedidos chegaram à validação. O limite aplica-se ao IP recebido. Para garantir um contador por IP de cliente entre ligações, a infraestrutura partilhada precisa de preservar a origem até ao Traefik. Essa configuração está fora do namespace `grupo05`.
+
 ## Publicação
 
 1. A primeira instalação regista [application.yaml](application.yaml) no Argo CD. A aplicação já está registada. Este ficheiro fica fora dos recursos que o Kustomize instala no namespace.
