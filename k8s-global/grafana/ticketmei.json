@@ -39,12 +39,19 @@
       },
       "fieldConfig": {
         "defaults": {
-          "unit": "reqps"
+          "unit": "reqps",
+          "custom": {
+            "scaleDistribution": {
+              "type": "symlog",
+              "log": 10,
+              "linearThreshold": 0.01
+            }
+          }
         },
         "overrides": []
       },
       "gridPos": {
-        "h": 8,
+        "h": 10,
         "w": 12,
         "x": 0,
         "y": 0
@@ -52,13 +59,17 @@
       "id": 1,
       "options": {
         "legend": {
-          "displayMode": "list",
+          "displayMode": "table",
           "placement": "bottom",
-          "showLegend": true
+          "showLegend": true,
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ]
         },
         "tooltip": {
-          "mode": "single",
-          "sort": "none"
+          "mode": "multi",
+          "sort": "desc"
         }
       },
       "targets": [
@@ -106,7 +117,7 @@
         "overrides": []
       },
       "gridPos": {
-        "h": 8,
+        "h": 10,
         "w": 12,
         "x": 12,
         "y": 0
@@ -114,13 +125,17 @@
       "id": 2,
       "options": {
         "legend": {
-          "displayMode": "list",
+          "displayMode": "table",
           "placement": "bottom",
-          "showLegend": true
+          "showLegend": true,
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ]
         },
         "tooltip": {
-          "mode": "single",
-          "sort": "none"
+          "mode": "multi",
+          "sort": "desc"
         }
       },
       "targets": [
@@ -168,21 +183,25 @@
         "overrides": []
       },
       "gridPos": {
-        "h": 8,
+        "h": 10,
         "w": 12,
         "x": 0,
-        "y": 8
+        "y": 10
       },
       "id": 3,
       "options": {
         "legend": {
-          "displayMode": "list",
+          "displayMode": "table",
           "placement": "bottom",
-          "showLegend": true
+          "showLegend": true,
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ]
         },
         "tooltip": {
-          "mode": "single",
-          "sort": "none"
+          "mode": "multi",
+          "sort": "desc"
         }
       },
       "targets": [
@@ -235,21 +254,25 @@
         "overrides": []
       },
       "gridPos": {
-        "h": 8,
+        "h": 10,
         "w": 12,
         "x": 12,
-        "y": 8
+        "y": 10
       },
       "id": 4,
       "options": {
         "legend": {
-          "displayMode": "list",
+          "displayMode": "table",
           "placement": "bottom",
-          "showLegend": true
+          "showLegend": true,
+          "calcs": [
+            "lastNotNull",
+            "max"
+          ]
         },
         "tooltip": {
-          "mode": "single",
-          "sort": "none"
+          "mode": "multi",
+          "sort": "desc"
         }
       },
       "targets": [
@@ -300,7 +323,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 16
+        "y": 20
       },
       "id": 5,
       "options": {
@@ -310,8 +333,8 @@
           "showLegend": true
         },
         "tooltip": {
-          "mode": "single",
-          "sort": "none"
+          "mode": "multi",
+          "sort": "desc"
         }
       },
       "targets": [
@@ -341,7 +364,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 16
+        "y": 20
       },
       "id": 6,
       "options": {
@@ -351,8 +374,8 @@
           "showLegend": true
         },
         "tooltip": {
-          "mode": "single",
-          "sort": "none"
+          "mode": "multi",
+          "sort": "desc"
         }
       },
       "targets": [
@@ -382,7 +405,7 @@
         "h": 8,
         "w": 12,
         "x": 0,
-        "y": 24
+        "y": 28
       },
       "id": 7,
       "options": {
@@ -392,8 +415,8 @@
           "showLegend": true
         },
         "tooltip": {
-          "mode": "single",
-          "sort": "none"
+          "mode": "multi",
+          "sort": "desc"
         }
       },
       "targets": [
@@ -430,7 +453,7 @@
         "h": 8,
         "w": 12,
         "x": 12,
-        "y": 24
+        "y": 28
       },
       "id": 8,
       "options": {
@@ -440,8 +463,8 @@
           "showLegend": true
         },
         "tooltip": {
-          "mode": "single",
-          "sort": "none"
+          "mode": "multi",
+          "sort": "desc"
         }
       },
       "targets": [
@@ -472,7 +495,7 @@
       "panels": [],
       "gridPos": {
         "x": 0,
-        "y": 32,
+        "y": 36,
         "w": 24,
         "h": 1
       }
@@ -488,7 +511,7 @@
       "description": "circuit_breaker_state do Order: 0=CLOSED, 1=OPEN, 2=HALF-OPEN.",
       "gridPos": {
         "x": 0,
-        "y": 33,
+        "y": 37,
         "w": 6,
         "h": 8
       },
@@ -578,7 +601,7 @@
       "description": "Transições CLOSED → OPEN → HALF-OPEN → CLOSED ao longo do tempo.",
       "gridPos": {
         "x": 6,
-        "y": 33,
+        "y": 37,
         "w": 18,
         "h": 8
       },
@@ -672,7 +695,7 @@
       "description": "POST /payments recebidos pelo Payment, total e por código HTTP.",
       "gridPos": {
         "x": 0,
-        "y": 41,
+        "y": 45,
         "w": 12,
         "h": 8
       },
@@ -694,7 +717,7 @@
         },
         "tooltip": {
           "mode": "multi",
-          "sort": "none"
+          "sort": "desc"
         }
       },
       "targets": [
@@ -733,7 +756,7 @@
       "description": "Fração de POST /payments com SUCCESS (200/201) e FAILED (500). Pedidos inválidos (409/422) não entram em nenhuma das séries.",
       "gridPos": {
         "x": 12,
-        "y": 41,
+        "y": 45,
         "w": 12,
         "h": 8
       },
@@ -788,7 +811,7 @@
         },
         "tooltip": {
           "mode": "multi",
-          "sort": "none"
+          "sort": "desc"
         }
       },
       "targets": [
@@ -827,7 +850,7 @@
       "description": "payment_processing_duration_seconds; inclui o atraso injetado por configure-faults.",
       "gridPos": {
         "x": 0,
-        "y": 49,
+        "y": 53,
         "w": 12,
         "h": 8
       },
@@ -849,7 +872,7 @@
         },
         "tooltip": {
           "mode": "multi",
-          "sort": "none"
+          "sort": "desc"
         }
       },
       "targets": [
@@ -910,7 +933,7 @@
       "description": "circuit_breaker_fallbacks_total no intervalo selecionado do dashboard.",
       "gridPos": {
         "x": 12,
-        "y": 49,
+        "y": 53,
         "w": 4,
         "h": 8
       },
@@ -965,7 +988,7 @@
       "description": "Pedidos respondidos com fallback (503) sem chamar o Payment.",
       "gridPos": {
         "x": 16,
-        "y": 49,
+        "y": 53,
         "w": 8,
         "h": 8
       },
@@ -991,7 +1014,7 @@
         },
         "tooltip": {
           "mode": "multi",
-          "sort": "none"
+          "sort": "desc"
         }
       },
       "targets": [
@@ -1019,7 +1042,7 @@
       "description": "Latência do Order (POST /orders) e do Payment, com o estado do circuito no eixo direito. Com o circuito OPEN a latência do Order deve cair (fail-fast) enquanto o Payment continua lento. As zonas vermelhas marcam os períodos com o circuito OPEN.",
       "gridPos": {
         "x": 0,
-        "y": 57,
+        "y": 61,
         "w": 24,
         "h": 10
       },
@@ -1124,7 +1147,7 @@
         },
         "tooltip": {
           "mode": "multi",
-          "sort": "none"
+          "sort": "desc"
         }
       },
       "targets": [
@@ -1185,7 +1208,7 @@
       "description": "payment_client_requests_total: chamadas HTTP realmente feitas pelo Order (inclui retries). Estados: código HTTP, timeout ou network_error. Com o circuito OPEN deve cair para zero.",
       "gridPos": {
         "x": 0,
-        "y": 67,
+        "y": 71,
         "w": 24,
         "h": 8
       },
@@ -1208,7 +1231,7 @@
         },
         "tooltip": {
           "mode": "multi",
-          "sort": "none"
+          "sort": "desc"
         }
       },
       "targets": [
@@ -1242,5 +1265,18 @@
   "uid": "grupo05-ticketmei",
   "version": 1,
   "weekStart": "",
-  "id": null
+  "id": null,
+  "links": [
+    {
+      "type": "dashboards",
+      "tags": [
+        "grupo05",
+        "TicketMEI"
+      ],
+      "asDropdown": true,
+      "title": "TicketMEI",
+      "includeVars": false,
+      "keepTime": true
+    }
+  ]
 }

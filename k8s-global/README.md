@@ -29,14 +29,18 @@ O Order e o Notification usam o vhost `/grupo05` do RabbitMQ da universidade. As
 
 ## Monitorização
 
-O [ServiceMonitor](monitoring.yaml) com a etiqueta `release: kube-prometheus-stack` recolhe `/metrics` dos seis microsserviços e do coletor da fila a cada 15 segundos. A consulta `up{namespace="grupo05"}` deve devolver sete séries com valor 1.
+O [ServiceMonitor](monitoring.yaml) com a etiqueta `release: kube-prometheus-stack` recolhe `/metrics` dos seis microsserviços, do coletor da fila e do redis-exporter a cada 15 segundos. A consulta `up{namespace="grupo05"}` deve devolver oito séries com valor 1 após sincronizar o Deployment e o Service do Redis. Até essa sincronização há sete alvos e os painéis de Redis ficam sem dados.
 
 O [coletor](notification/queue_metrics.py) reutiliza a imagem do Notification. A cada 10 segundos consulta passivamente a fila `order_created` por AMQP e mede as mensagens por entregar e os consumidores ligados. Mensagens entregues que aguardam confirmação ficam fora da contagem. Se a fila estiver indisponível, o coletor deixa de publicar esses valores até recuperar a ligação.
 
-Os dois dashboards foram importados na pasta **Grupo05** do Grafana. O Argo CD gere os manifestos Kubernetes. Para atualizar os dashboards, importar os JSON de [grafana](grafana/) nessa pasta, mantendo os respetivos UIDs e a fonte de dados `prometheus`.
+Os quatro dashboards foram importados na pasta **Grupo05** do Grafana. O Argo CD gere os manifestos Kubernetes. Para atualizar os dashboards, importar os JSON de [grafana](grafana/) nessa pasta, mantendo os respetivos UIDs e a fonte de dados `prometheus`.
 
 - [Serviços e pagamentos](http://grafana.10.2.15.161.nip.io/d/grupo05-ticketmei/ticketmei-7c-grupo05-7c-servicos-e-pagamentos) mostra débito, latências, erros, compras, notificações, fila, pagamentos e Circuit Breaker.
 - [Sagas e inventário](http://grafana.10.2.15.161.nip.io/d/grupo05-saga/ticketmei-7c-grupo05-7c-sagas-e-inventario) mostra transações, compensações, latência e bilhetes disponíveis por evento.
+- [Kubernetes](http://grafana.10.2.15.161.nip.io/d/grupo05-ticketmei-k8s/ticketmei-7c-grupo05-7c-kubernetes) mostra os alvos, CPU, memória, throttling e Redis.
+- [RabbitMQ](http://grafana.10.2.15.161.nip.io/d/grupo05-rabbitmq/ticketmei-7c-grupo05-7c-rabbitmq) mostra mensagens prontas e consumidores de order_created. O Prometheus partilhado não fornece as métricas administrativas do broker local para o vhost do grupo.
+
+Para analisar um ensaio k6, selecionar o intervalo que inclui as compras. O teste events.js só exercita Gateway e Catalog. O teste orders.js cria compras e gera atividade no Order, Inventory, Payment e Notification. O gráfico de RPS usa uma escala logarítmica simétrica e a legenda mostra o máximo no intervalo para destacar séries com pouco tráfego. Sem novas observações, os percentis de latência podem ficar vazios.
 
 As consultas filtram o namespace `grupo05`. O Prometheus guarda a rota HTTP da aplicação em `exported_endpoint` porque usa `endpoint` para identificar a porta de recolha. O Inventory usa a etiqueta `route`.
 

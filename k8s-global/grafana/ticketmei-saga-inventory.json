@@ -240,6 +240,10 @@
           "showLegend": true,
           "displayMode": "list",
           "placement": "bottom"
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
         }
       }
     },
@@ -305,6 +309,19 @@
           }
         }
       ]
+    }
+  ],
+  "links": [
+    {
+      "type": "dashboards",
+      "tags": [
+        "grupo05",
+        "TicketMEI"
+      ],
+      "asDropdown": true,
+      "title": "TicketMEI",
+      "includeVars": false,
+      "keepTime": true
     }
   ]
 }
