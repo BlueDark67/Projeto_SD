@@ -1,6 +1,6 @@
 # Notification após confirmação do pagamento — etapa 14.1
 
-Estado em 18/11/2026: **testes locais aprovados e roteiro preparado; etapa 14 pendente de validação conjunta**. O utilizador mantém a Pessoa 2: Catalog, Notification e Payment.
+> **Roteiro histórico de 18/11/2026.** As etapas e tarefas abaixo refletem o planeamento inicial. Para a implementação atual, consulte o [README](../README.md#estado-da-parte-ii) e a [verificação de 30/12/2026](verificacao-parte-ii-2026-12-30.md).
 
 Os 15 testes locais de Notification passaram sem contactar RabbitMQ, Order, Payment ou outro serviço. Estes testes verificam o consumidor isolado; não demonstram a sequência completa de checkout. A etapa 13 também continua dependente da versão de Order entregue pela Pessoa 1.
 

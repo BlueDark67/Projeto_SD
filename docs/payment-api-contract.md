@@ -1,6 +1,6 @@
 # Contrato HTTP — Order → Payment
 
-Estado: **proposta para alinhar com a Pessoa 1**, preparada em 17/11/2026 para a Parte II, Fase 1. Este documento define o comportamento a implementar; não comprova que Payment já exista nem que o grupo tenha aprovado o contrato.
+O [Payment](../README.md#payment) está integrado no [Order](../README.md#order). Este documento conserva as decisões iniciais de 17/11/2026 e o histórico de implementação. Consulte o [controlador](../payment/controller/payments_controller.py) para os endpoints atuais.
 
 O enunciado exige o modelo Payment e a simulação de pagamentos. Os formatos monetários, códigos HTTP e regras de repetição abaixo são decisões propostas para o projeto. O sucesso representa uma cobrança simulada, sem movimento de dinheiro real.
 

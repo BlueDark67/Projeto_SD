@@ -1,6 +1,6 @@
 # Teste de carga e documentação — etapa 16.1
 
-Estado em 18/11/2026: **roteiro preparado; ensaio não executado e etapa 16 pendente**. O utilizador mantém a Pessoa 2: Catalog, Notification e Payment. Este documento prepara a participação no teste da Pessoa 3; não implementa um script k6 nem comprova resultados de carga.
+> **Roteiro histórico de 18/11/2026.** As etapas e tarefas abaixo refletem o planeamento inicial. Para a implementação atual, consulte o [README](../README.md#estado-da-parte-ii) e a [verificação de 30/12/2026](verificacao-parte-ii-2026-12-30.md).
 
 ## Referências e responsabilidades
 
@@ -26,7 +26,7 @@ Preencher antes de iniciar cada execução. Campos não preenchidos impedem conc
 | Data/hora/fuso e identificador da execução | Por preencher; guardar instantes em ISO 8601 com offset. |
 | Commits, revisão de infraestrutura, imagens e digest/tags efetivos | Por preencher. |
 | Script k6, versão, comando exato e destino do resultado | A entregar pela Pessoa 3; não existe ainda um comando validado para o novo cenário. |
-| URL do Gateway e acesso administrativo interno a Payment | Por preencher conforme etapa 15.1. |
+| URL do Order e acesso administrativo interno a Payment | `http://order:8002` e `http://payment:8004` na rede do Compose. |
 | Rate limiter efetivo e configuração aplicada para o ensaio | Por preencher; deve permitir 50 compras/s pelo caminho normal. |
 | Timeout por tentativa, orçamento total, retries/jitter e parâmetros CB | A entregar pela Pessoa 1, incluindo período OPEN e sondagens HALF-OPEN. |
 | Referência normal e observação após reposição | Durações em segundos a acordar com Pessoas 1/3 antes de executar, suficientes para observar o perfil CB e recolhas. |
@@ -36,7 +36,7 @@ Preencher antes de iniciar cada execução. Campos não preenchidos impedem conc
 | Destinos de logs, métricas, resultados e capturas | Por preencher, sem credenciais ou dados pessoais reais. |
 
 - [ ] Etapas 13–15 validadas no ambiente escolhido: Payment chamado pelo novo Order, confirmação/notificação corretas e scraping real ativo.
-- [ ] Gateway acessível ao gerador, sem contornar o rate limiter enviando a carga diretamente a Order ou Payment.
+- [ ] Order acessível ao gerador na rede interna do ambiente de teste.
 - [ ] Uma réplica/worker Payment, volume persistente e imagem efetiva confirmados; não reiniciar ou escalar durante a medição.
 - [ ] Gerador e serviços com recursos disponíveis; não ligar Kubernetes implicitamente. O utilizador desligou-o após pressão de memória.
 - [ ] Perfis CB e contratos de falha esgotada confirmados; não inventar códigos que a Pessoa 1 ainda não entregou.
@@ -46,7 +46,7 @@ O [script k6 atual](../k6/load-test.js) corresponde à Parte I: 50 VUs no cenár
 
 ## Perfil do novo cenário — entrega da Pessoa 3
 
-Usar chegadas constantes de **50 iterações por segundo**, cada uma com um POST /orders pelo Gateway, payload válido e identificação da execução. Distinguir iterações iniciadas, pedidos efetivamente enviados, respostas e chamadas internas a Payment. Evitar polling ou outros pedidos no mesmo cenário que tornem ambígua a taxa de compras.
+O [cenário k6 atual](../k6/circuit-breaker.js) envia 50 pedidos por segundo diretamente ao Order. O [teste do limite por IP](../k6/rate-limit.js) usa o Gateway.
 
 Dimensionar VUs para a duração completa do pedido Order, incluindo retries e timeouts; 50 VUs não garantem 50 pedidos/s. Registar dropped_iterations, utilização do gerador e tráfego efetivo. Se a capacidade ou o rate limiter impedirem a carga, registar limitação/reprovação e repetir após correção; não apresentar a taxa configurada como taxa comprovada.
 
@@ -61,7 +61,7 @@ Executar um perfil por ensaio. Caso sejam realizados ambos, usar execuções sep
 
 ## Sequência operacional conjunta
 
-Os comandos abaixo são instruções futuras, não foram executados nesta preparação. Carregar as funções do roteiro 13.1 e ajustar PaymentBaseUrl e o timeout administrativo ao ambiente e às esperas previstas. A carga usa o Gateway; PaymentBaseUrl é exclusivamente administrativo.
+Para os comandos administrativos deste roteiro, carregar as funções da etapa 13.1 e ajustar `PaymentBaseUrl` e o timeout ao ambiente. Na suite k6, o próprio script aplica e repõe as falhas.
 
 1. Preencher a ficha e validar contratos/saúde/targets. Repor Payment a zero; confirmar resposta HTTP 200 e os dois campos devolvidos. Aguardar a recuperação normal do CB e confirmar uma compra válida antes da referência.
 2. Pessoa 3 inicia a carga de 50 pedidos/s e regista o início. Manter a referência durante a janela previamente registada, sem alterações de configuração nem tráfego de diagnóstico não identificado.

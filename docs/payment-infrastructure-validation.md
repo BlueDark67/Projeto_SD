@@ -1,6 +1,6 @@
 # Payment em Compose, Kubernetes e Prometheus — etapa 15.1
 
-Estado em 18/11/2026: **documento e checklist preparados; etapa 15 pendente de execução conjunta com a Pessoa 3**. O utilizador mantém a Pessoa 2: Catalog, Notification e Payment.
+> **Roteiro histórico de 18/11/2026.** As etapas e tarefas abaixo refletem o planeamento inicial. Para a implementação atual, consulte o [README](../README.md#estado-da-parte-ii) e a [verificação de 30/12/2026](verificacao-parte-ii-2026-12-30.md).
 
 A imagem local foi validada isoladamente na etapa 12. Isso não comprova execução em Compose, Kubernetes, GHCR, ArgoCD ou scraping real. Nesta etapa documental não foram alteradas configurações de infraestrutura, arrancados serviços, ligado Kubernetes ou publicados artefactos.
 

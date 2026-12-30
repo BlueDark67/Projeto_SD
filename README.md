@@ -2,46 +2,17 @@
 
 Plataforma de venda de bilhetes para eventos, construída com uma arquitetura de microsserviços.
 
-O sistema permite consultar eventos e iniciar compras de bilhetes, com notificações assíncronas através de RabbitMQ. A infraestrutura da Parte I usa Docker Compose e Kubernetes, com CI/CD através de GitHub Actions e Argo CD, rate limiting com Redis e monitorização com Prometheus e Grafana.
+## Estado da Parte II
 
-## Estado da Parte II — Fase 1
+- **Fase 1.** O [Order](#order) chama o [Payment](#payment) com circuit breaker e retry com jitter. O Payment simula cobranças, recusas, erros e atrasos.
+- **Fase 2.** O Order coordena a Saga de compra. Reserva bilhetes no [Inventory](#inventory), solicita o pagamento e confirma a compra. Se o pagamento falhar definitivamente, liberta a reserva. Após a confirmação, publica `OrderCreated` através da outbox para o [Notification](#notification).
+- **Infraestrutura.** Os seis microsserviços estão integrados no Docker Compose, nos manifestos Kubernetes [locais](#implementação-em-kubernetes) e [globais](k8s-global/README.md), na [monitorização](#monitorização) e no [CI/CD](#cicd).
 
-O Payment está integrado no Order, no Compose, no Kubernetes, no Prometheus/Grafana e no pipeline CI/CD. O Order chama `POST /payments` com circuit breaker e retry com jitter; só publica `OrderCreated` (outbox transacional, `orders.exchange`) depois de o pagamento ser confirmado.
-
-| Entrega | Estado e referência |
-|---|---|
-| Payment | Implementado ([API, testes, falhas e métricas](#payment)); 99 testes. |
-| Contratos | [API HTTP](docs/payment-api-contract.md) e [persistência/idempotência](docs/payment-storage-design.md); o `order_id` é a chave de idempotência. |
-| Order–Payment | Implementado: [circuit breaker, retry e respostas](#order); [roteiro de integração](docs/order-payment-integration.md). |
-| Notification | Consome `OrderCreated` publicado após o pagamento; [roteiro](docs/payment-notification-validation.md). |
-| Infraestrutura e métricas | Payment no Compose, em `k8s/payment/` (Service ClusterIP e NetworkPolicy), no Prometheus, no Grafana e no CI/GHCR; [checklist](docs/payment-infrastructure-validation.md). |
-| Teste de carga | [k6/load-test.js](./k6/load-test.js), descrito em [como o correr e os resultados](#teste-de-carga-k6-da-parte-ii-circuit-breaker); [roteiro](docs/payment-load-test-validation.md). |
-
-Responsabilidades: a Pessoa 1 ficou com Order/CB/retry, a Pessoa 2 com Catalog/Notification/Payment e a Pessoa 3 com infraestrutura/monitorização/k6.
-
-Payment disponibiliza `POST /payments`, `POST /payments/orders/{order_id}/cancel`, `GET /payments/orders/{order_id}` (consulta só de leitura: `SUCCESS`, `FAILED`, `PROCESSING` ou `NOT_FOUND`, ver [contrato](docs/payment-api-contract.md#consulta-get-paymentsordersorder_id)), `POST /payments/configure-faults` e `GET /metrics` na porta interna 8004 (`http://payment:8004`), sem exposição externa no Kubernetes. A configuração substitui `error_rate` (0 a 1) e `delay_seconds` (≥ 0); ambos a zero repõem o funcionamento normal, sem reiniciar o serviço. As métricas são `payment_requests_total{http_status}` e `payment_processing_duration_seconds`.
-
-### Integrações pendentes de Payment
-
-Etapa 13.1 preparada: [documento e roteiro de integração com Order](docs/order-payment-integration.md), para partilhar com a Pessoa 1. A integração real da etapa 13 aguarda a branch/commit com o novo cliente Payment e CB/retries, respetivos parâmetros e execução dos cenários conjuntos. Preparar o documento não conclui a integração. GET /metrics já expõe payment_requests_total e payment_processing_duration_seconds.
-
-A porta 8004 é a convenção local proposta. O endereço interno e a integração em Compose/Kubernetes serão alinhados com a Pessoa 3; esta versão não altera infraestrutura ou CI/CD.
-
-Consultar o [contrato HTTP](docs/payment-api-contract.md) e o [desenho de persistência e idempotência](docs/payment-storage-design.md), ainda como propostas para alinhamento com o grupo.
-
-Preparação da etapa 15.1: [documento e checklist de Compose, Kubernetes e métricas](docs/payment-infrastructure-validation.md) disponíveis para a Pessoa 3. A etapa 15 continua pendente da entrega da infraestrutura e validação conjunta; nenhuma configuração de infraestrutura foi alterada nesta preparação.
-
-### Teste de carga de Payment
-
-O [roteiro de participação no ensaio](docs/payment-load-test-validation.md) define a entrega da Pessoa 3: 50 POST /orders/s pelo Gateway, referência normal, 120 s de degradação por erros (error_rate=0.8, delay_seconds=0) ou atraso (error_rate=0, delay_seconds=10), e recuperação após reposição de ambos a zero. Cada perfil corresponde a uma execução independente. Durações de referência/recuperação e capacidade do gerador são registadas com o perfil real do CB antes de executar.
-
-A Pessoa 2 aplica e repõe a configuração, acompanha as métricas de Payment e valida pagamentos/Notification com evidência de Order. O contador inclui retries e diagnósticos diretos; os histogramas Payment e a latência de checkout medem camadas diferentes. Respostas de pedidos em curso podem chegar durante OPEN; a ausência de novas chamadas exige evidência do cliente Order. Métricas agregadas não comprovam sozinhas unicidade de cobrança ou causalidade de Notification.
-
-O cenário está implementado em [k6/circuit-breaker.js](./k6/circuit-breaker.js) e corre na CI. Consultar [execução e resultados](#teste-de-carga-k6-da-parte-ii-circuit-breaker).
+Na [verificação de 30/12/2026](docs/verificacao-parte-ii-2026-12-30.md), passaram 366 testes unitários. O [ensaio da Saga](#teste-de-carga-k6-da-fase-2-saga) confirmou 20 compras e 980 compensações. O [ensaio do circuit breaker](#teste-de-carga-k6-da-parte-ii-circuit-breaker) manteve 50 pedidos/s diretamente no Order, mas excedeu os limites de latência antes e depois da degradação. A verificação identificou também falhas no limite por IP no cluster global e na resposta a compras simultâneas sem stock.
 
 ## Índice
 
-- [Estado da Parte II — Fase 1](#estado-da-parte-ii--fase-1)
+- [Estado da Parte II](#estado-da-parte-ii)
 - [Arquitetura](#arquitetura)
 - [Estrutura do repositório](#estrutura-do-repositório)
 - [Pré-requisitos](#pré-requisitos)
@@ -66,7 +37,7 @@ O cenário está implementado em [k6/circuit-breaker.js](./k6/circuit-breaker.js
 
 ## Arquitetura
 
-Todo o tráfego externo entra pelo **API Gateway**, que comunica de forma síncrona (HTTP) com o Catalog e o Order. O Order e o Notification comunicam de forma assíncrona através do RabbitMQ. Cada serviço acede apenas aos seus próprios dados.
+Em Kubernetes, os clientes acedem à API pelo **API Gateway**, que comunica por HTTP com o Catalog e o Order. Em Compose, alguns serviços também expõem portas locais para diagnóstico. O Order e o Notification comunicam de forma assíncrona através do RabbitMQ. Cada serviço acede apenas aos seus próprios dados.
 
 | Componente | Responsabilidade | Tecnologia |
 |---|---|---|
@@ -95,7 +66,8 @@ Os serviços usam Python 3.13 nas imagens Docker.
 ├── rabbitmq/               # Plugins do RabbitMQ (Compose)
 ├── grafana/provisioning/   # Datasource e dashboards do Grafana (Compose)
 ├── k6/                     # Testes de carga
-├── k8s/                    # Manifestos Kubernetes, sincronizados pelo Argo CD
+├── k8s/                    # Manifestos do cluster local
+├── k8s-global/             # Kustomize, Argo CD e dashboards do cluster global
 ├── argocd/                 # AppProject e Application do Argo CD
 ├── docs/                   # Documentação complementar
 ├── .github/workflows/      # Pipeline CI/CD
@@ -160,6 +132,8 @@ Os comandos deste documento são executados na raiz do repositório. Os blocos `
 | Catalog | <http://localhost:8001> |
 | Order | <http://localhost:8002> |
 | Notification (métricas) | <http://localhost:8003/metrics> |
+| Payment | <http://localhost:8004> |
+| Inventory | `http://inventory:8005` (rede interna do Compose) |
 | RabbitMQ Management | <http://localhost:15672> |
 | RabbitMQ (métricas) | <http://localhost:15692/metrics> |
 | Prometheus | <http://localhost:9090> (targets em `/targets`) |
@@ -174,6 +148,8 @@ docker compose down -v   # remove também os volumes e os dados
 ```
 
 ## Implementação em Kubernetes
+
+As instruções seguintes aplicam-se ao **cluster local**. O [guia do cluster global](k8s-global/README.md) descreve o namespace `grupo05`, os serviços partilhados e a aplicação Argo CD correspondente.
 
 Os manifestos em [k8s/](./k8s/) criam todos os componentes no namespace `ticketmei`. O Argo CD acompanha a branch `main`, aplica automaticamente as alterações à pasta `k8s/` e corrige desvios (`selfHeal`) e recursos removidos (`prune`). Não são necessários comandos `kubectl apply` depois da configuração inicial.
 
@@ -287,6 +263,8 @@ Para confirmar o rate limiter (o sexto pedido no mesmo minuto recebe `429`):
 | `api-gateway` | Deployment | 2 | NodePort 30080 | URLs internas, Redis, limites do rate limiter |
 | `catalog` | Deployment | 2 | ClusterIP 8001 | ConfigMap `catalog-events` |
 | `order` | Deployment (`Recreate`) | 1 | ClusterIP 8002 | Secret `rabbitmq-connection`, PVC `order-data` |
+| `payment` | Deployment (`Recreate`) | 1 | ClusterIP 8004 | ConfigMap, NetworkPolicy, PVC `payment-data` |
+| `inventory` | Deployment (`Recreate`) | 1 | ClusterIP 8005 | ConfigMap, NetworkPolicy, PVC `inventory-data` |
 | `notification` | Deployment | 1 | ClusterIP 8003 | Secret `rabbitmq-connection` |
 | `rabbitmq` | StatefulSet | 1 | ClusterIP 5672, 15672, 15692 | Secret `rabbitmq-credentials`, ConfigMap de plugins |
 | `redis` | Deployment (com `redis_exporter`) | 1 | ClusterIP 6379, 9121 | Sem persistência |
@@ -408,22 +386,22 @@ docker volume rm ticketmei-payment-data
 
 ## CI/CD
 
-O workflow [ci.yml](./.github/workflows/ci.yml) corre em cada `push`, `pull_request`.
+O workflow [ci.yml](./.github/workflows/ci.yml) corre em cada `push` e `pull_request` e admite execução manual.
 
 | Job | Função |
 |---|---|
 | `compose-and-k6` | Valida o `docker-compose.yml`, constrói as imagens, inicia a stack e corre os testes k6 (Parte I, Circuit Breaker e Saga, cerca de 12 min) |
-| `detect-service-changes` | Identifica os serviços alterados (`api-gateway/`, `catalog/`, `order/`, `notification/`) |
+| `detect-service-changes` | Identifica alterações em `api-gateway/`, `catalog/`, `order/`, `notification/`, `payment/` e `inventory/` |
 | `publish-service-images` | Constrói só as imagens alteradas e publica-as em `ghcr.io/<owner>/ticketmei-<serviço>:sha-<Git SHA>` |
-| `update-kubernetes-image-tags` | Atualiza a imagem nos Deployments correspondentes em `k8s/` e faz commit na branch |
+| `update-kubernetes-image-tags` | Atualiza as imagens em `k8s/` e `k8s-global/` e faz commit na branch |
 
-Em pull requests, as imagens são construídas mas não publicadas. Uma execução manual (`workflow_dispatch`) constrói e publica as cinco imagens.
+Em pull requests, as imagens são construídas mas não publicadas. Uma execução manual (`workflow_dispatch`) constrói e publica as seis imagens.
 
 Para demonstrar uma atualização automática:
 
 1. Altere o código de um serviço e faça push para `main`.
 2. Acompanhe o workflow no separador **Actions** do GitHub.
-3. Depois do commit `chore(k8s): update service images to sha-…`, o Argo CD deteta a alteração (por omissão, a cada 3 minutos) e faz o rolling update. Pode forçar a deteção com **Refresh** na interface.
+3. Depois do commit `chore(k8s): update service images to sha-…`, o Argo CD sincroniza cada aplicação de acordo com a estratégia do respetivo Deployment.
 4. Confirme a nova imagem:
 
    ```powershell
@@ -441,7 +419,7 @@ Para demonstrar uma atualização automática:
 | POST | `/orders` | Aplica o rate limiter e encaminha para `Order /orders`. Devolve `503` se o Order estiver indisponível |
 | GET | `/metrics` | Métricas Prometheus |
 
-**Rate limiter.** O endpoint `POST /orders` está limitado a 5 pedidos por janela de 1 segundo por IP de cliente. Um script Lua incrementa o contador no Redis e define o tempo de expiração de forma atómica. Acima do limite, o Gateway responde `429 Too Many Requests` com o cabeçalho `Retry-After`. Se o Redis estiver indisponível, responde `503`.
+**Rate limiter.** O endpoint `POST /orders` está limitado a 5 pedidos por janela de 1 segundo por IP observado pelo Gateway. Um script Lua incrementa o contador no Redis e define o tempo de expiração de forma atómica. Acima do limite, o Gateway responde `429 Too Many Requests` com o cabeçalho `Retry-After`. Se o Redis estiver indisponível, responde `503`.
 
 | Variável | Omissão | Descrição |
 |---|---|---|
@@ -513,7 +491,7 @@ A compra guardada tem `order_id`, `customer_id`, `event_id`, `quantity`, `email`
 |---|---|---|
 | `RABBITMQ_URL` | `amqp://guest:guest@rabbitmq:5672/` | Ligação ao RabbitMQ |
 | `RABBITMQ_QUEUE` | `order_created` | Fila de publicação |
-| `MAX_TICKETS_PER_ORDER` | `10` | Máximo de bilhetes por compra |
+| `MAX_TICKETS_PER_ORDER` | `4` | Máximo de bilhetes por compra |
 | `CATALOG_URL` | `http://localhost:8001` | URL do Catalog (`http://catalog:8001` em Compose e Kubernetes) |
 | `ORDER_DATABASE_PATH` | `data/orders.db` | Ficheiro SQLite (`/var/lib/order/orders.db` em Compose e Kubernetes) |
 | `PAYMENT_URL` | `http://payment:8004` | Endereço do Payment |
@@ -542,7 +520,7 @@ O circuito tem os estados CLOSED, OPEN e HALF-OPEN. Em HALF-OPEN só passa um pe
 
 ### Payment
 
-Microsserviço Payment em Python/FastAPI, com as etapas 3–12 da Parte II, Fase 1. Processa pagamentos simulados bem-sucedidos, guarda-os em SQLite e coordena pedidos simultâneos por compra e recupera o sucesso original. Aplica a taxa de erros às novas tentativas e preserva o histórico de falhas. Aplica atrasos assíncronos e permite repor a configuração sem reiniciar. Não comunica com Order ou outros serviços.
+O Payment recebe os pedidos HTTP do Order e guarda as tentativas em SQLite. Para cada `order_id`, coordena pedidos simultâneos e reutiliza um sucesso anterior. A configuração de falhas e atrasos pode ser alterada sem reiniciar o serviço.
 
 Os caminhos da tabela seguinte são relativos a `payment/`.
 
@@ -697,15 +675,15 @@ Contrato da mensagem publicada pelo Order:
 
 Guarda o stock de bilhetes por evento (`event_id`, `total_tickets`, `available_tickets`) na sua própria base SQLite. Porta interna 8005. Pedidos, respostas e códigos de erro estão no [contrato HTTP](docs/inventory-api-contract.md).
 
-Em Compose, o Inventory está disponível em `inventory:8005` na rede interna. Em Kubernetes, a NetworkPolicy permite ligações dos pods Order e Prometheus no namespace `ticketmei`. Nos dois ambientes, o Prometheus recolhe `/metrics` a cada 5 segundos. A consulta `up{job=~"inventory|order"}` deve devolver 1 para cada alvo ativo. Em Kubernetes, os alvos são descobertos pelas anotações dos pods.
+Em Compose, o Inventory está disponível em `inventory:8005` na rede interna. Em Kubernetes local, a NetworkPolicy permite ligações dos pods Order e Prometheus no namespace `ticketmei`. Nos dois ambientes, o Prometheus recolhe `/metrics` a cada 5 segundos. A consulta `up{job=~"inventory|order"}` deve devolver 1 para cada alvo ativo. Em Kubernetes local, os alvos são descobertos pelas anotações dos pods.
 
 As métricas `saga_transactions_initiated_total`, `saga_transactions_success_total`, `saga_transactions_aborted_total` e `saga_compensations_executed_total` pertencem ao orquestrador. São recolhidas pelo job `order`, que as expõe em `/metrics`. O checkout executa a Saga: reservar, pagar e confirmar, com compensação (`release`) quando o pagamento falha.
 
-Em Compose e Kubernetes, as regras `saga:transactions_initiated:rate1m`, `saga:transactions_success:rate1m` e `saga:transactions_aborted:rate1m` calculam transações por segundo numa janela de um minuto. `saga:compensations_executed:rate1m` calcula a mesma taxa para tentativas de compensação por `outcome`.
+Em Compose e Kubernetes local, as regras `saga:transactions_initiated:rate1m`, `saga:transactions_success:rate1m` e `saga:transactions_aborted:rate1m` calculam transações por segundo numa janela de um minuto. `saga:compensations_executed:rate1m` calcula a mesma taxa para tentativas de compensação por `outcome`.
 
 O dashboard **TicketMEI Saga e Inventory**, na pasta **Monitoring** do Grafana, mostra os totais no período selecionado, a percentagem de sucesso entre Sagas terminadas, as tentativas de compensação por resultado e o stock por evento. O painel de latência compara o p95 de Sagas bem-sucedidas e compensadas, da criação ao estado final, incluindo o tempo de recuperação.
 
-O CI publica a imagem `ticketmei-inventory` no GHCR com a etiqueta `sha-<Git SHA>` e atualiza `k8s/inventory/deployment.yaml`. O Argo CD sincroniza o manifesto em `main`. Para o primeiro arranque, o cluster precisa de acesso de leitura ao pacote GHCR e de armazenamento para o PVC de 1 Gi. Com o contexto global selecionado, verificar a imagem, o arranque e o volume:
+A CI publica `ticketmei-inventory` no GHCR e atualiza os manifestos dos dois clusters. Para verificar a imagem, o arranque e o volume no cluster local, execute os comandos seguintes.
 
 ```sh
 kubectl -n ticketmei get deployment inventory -o jsonpath='{.spec.template.spec.containers[0].image}'
@@ -791,7 +769,7 @@ Exclui GET /metrics, configuração de falhas (válida ou inválida), identifica
 
 O middleware ASGI puro incrementa uma vez ao observar http.response.start. Pedidos ainda em espera não contam até iniciar resposta. Erro inesperado antes da resposta incrementa 500 e é propagado para o tratamento padrão. Erros após início não contam novamente. Cancelamento antes do início não inventa 500 ou 499; depois do início mantém a contagem já feita. Um timeout no cliente não implica cancelamento no servidor.
 
-Os contadores pertencem à aplicação/processo, não à base: nova aplicação começa a zero mesmo usando pagamentos persistidos anteriores. Aplicações criadas no mesmo processo não misturam valores nem provocam colisões de registo. Reiniciar apenas o lifespan do mesmo objeto de aplicação não cria outro registry. A configuração de scraping Prometheus e dashboards será integrada com a Pessoa 3.
+Os contadores pertencem à aplicação/processo, não à base: nova aplicação começa a zero mesmo usando pagamentos persistidos anteriores. Aplicações criadas no mesmo processo não misturam valores nem provocam colisões de registo. Reiniciar apenas o lifespan do mesmo objeto de aplicação não cria outro registry.
 
 #### Duração dos pedidos de Payment
 
@@ -809,7 +787,7 @@ Buckets explícitos em segundos:
 
 Limites acima de 10 s distinguem o atraso de dez segundos acrescido de processamento. Valores superiores a 60 s continuam no bucket +Inf. GET /metrics expõe payment_processing_duration_seconds_bucket (apenas label automática le), _count e _sum; a biblioteca também pode expor _created. Contagem, soma e buckets começam a zero numa nova aplicação, sem alterar pagamentos persistidos. Não é necessário configurar outro endpoint ou dependência.
 
-Exemplo de média de duração em segundos, para integração futura pela Pessoa 3:
+A consulta PromQL seguinte calcula a duração média dos pedidos em segundos.
 
 ```promql
 rate(payment_processing_duration_seconds_sum[5m])
@@ -1088,7 +1066,7 @@ try {
 }
 ```
 
-Se o ambiente já existir, reutilizá-lo e omitir a criação. As suites locais não precisam de RabbitMQ, Order ou Payment externos: Notification usa mocks e Payment usa dados temporários. Não juntar as suites num único processo devido aos nomes de packages partilhados. Os logs dos casos de falha simulados são esperados. As validações anteriores aprovaram 99 testes de Payment e 15 de Notification; isso não representa um teste de carga ou validação end-to-end.
+Se o ambiente já existir, reutilizá-lo e omitir a criação. As suites locais não precisam de RabbitMQ, Order ou Payment externos: Notification usa mocks e Payment usa dados temporários. Não juntar as suites num único processo devido aos nomes de packages partilhados. Os logs dos casos de falha simulados são esperados.
 
 Inventory usa o seu próprio ambiente (`requirements-dev.txt`). A partir de `inventory/`:
 
@@ -1096,7 +1074,7 @@ Inventory usa o seu próprio ambiente (`requirements-dev.txt`). A partir de `inv
 .venv/Scripts/python.exe -m unittest discover -s tests -v
 ```
 
-Os 45 testes cobrem stock, reserva, libertação, idempotência, concorrência (50 pedidos para 20 bilhetes), métricas e inicialização automática. Correm em processo, sem servidor nem serviços externos.
+Os testes cobrem stock, reserva, libertação, idempotência, concorrência (50 pedidos para 20 bilhetes), métricas e inicialização automática. Correm em processo, sem servidor nem serviços externos.
 
 ### Testes dos modelos de Payment
 
@@ -1112,28 +1090,28 @@ A suite completa usa o comando da secção anterior, com requirements-dev.txt. O
 
 ## Dados persistentes
 
-| Componente | Dados | Kubernetes | Docker Compose |
+| Componente | Dados | Kubernetes local | Docker Compose |
 |---|---|---|---|
-| Payment | Pagamentos (SQLite), incluindo WAL/SHM em /var/lib/payment | PVC ainda por integrar | Volume na stack ainda por integrar; volume nomeado validado isoladamente |
+| Payment | Pagamentos (SQLite) em `/var/lib/payment` | PVC `payment-data` (1 GiB) | Volume `payment-data` |
 | Order | Compras (SQLite) | PVC `order-data` (1 GiB) | Volume `order-data` |
 | Inventory | Stock e reservas (SQLite), em /var/lib/inventory | PVC `inventory-data` (1 Gi) | Volume `inventory-data` |
 | RabbitMQ | Estado do broker e mensagens duráveis | PVC `data-rabbitmq-0` (1 GiB), retido se o StatefulSet for removido | Volume `rabbitmq-data` |
 | Prometheus | Séries temporais (7 dias no Kubernetes) | PVC `prometheus-data` (2 GiB) | Volume `prometheus-data` |
 | Grafana | Utilizadores e estado | PVC `grafana-data` (1 GiB) | Volume `grafana-data` |
 
-Identidade do contentor: UID/GID 10001; requisitos de volumes e permissões na secção [Execução isolada de Payment em contentor](#execução-isolada-de-payment-em-contentor) e na [checklist de infraestrutura](docs/payment-infrastructure-validation.md).
+No [cluster global](k8s-global/README.md), Order, Inventory e Payment usam subdiretórios separados do PVC `ticketmei-data` (1 GiB, NFS). O Payment monta o seu diretório em `/data` e usa `SQLITE_JOURNAL_MODE=DELETE`.
 
 O Gateway não guarda estado. O Redis guarda apenas contadores temporários, sem persistência em disco. O Catalog lê os eventos de um ficheiro, e o Notification não guarda dados de negócio.
 
 ### Persistência e concorrência de Payment
 
-`PAYMENT_DATABASE_PATH` define o ficheiro, por omissão `data/payments.db` relativo ao diretório de trabalho. Em contentor está previsto `/var/lib/payment/payments.db`. A factory `create_app(database_path=...)` permite indicar um caminho explícito, que prevalece sobre a variável. Caminhos vazios e `:memory:` são rejeitados no arranque.
+`PAYMENT_DATABASE_PATH` define o ficheiro, por omissão `data/payments.db` relativo ao diretório de trabalho. No Compose e no Kubernetes local usa `/var/lib/payment/payments.db`. A factory `create_app(database_path=...)` permite indicar um caminho explícito, que prevalece sobre a variável. Caminhos vazios e `:memory:` são rejeitados no arranque.
 
 O diretório e o esquema são criados no lifespan, sem efeitos de escrita ao importar a aplicação. O arranque falha se a base não puder ser inicializada; não existe fallback para memória.
 
-SQLite usa WAL, synchronous=NORMAL (um crash do sistema operativo pode perder as últimas transações; a idempotência por order_id protege o retry), foreign_keys=ON e timeout de cinco segundos. Operações de base de dados executam em threads com ligações locais e transações curtas. `payment_orders` fixa o montante por compra; `payment_attempts` guarda tentativas concluídas, com índice que permite apenas um SUCCESS por compra. Não há limpeza automática. O diretório local `payment/data/` está ignorado pelo Git.
+Por omissão, SQLite usa WAL e `synchronous=NORMAL` (um crash do sistema operativo pode perder as últimas transações; a idempotência por order_id protege o retry), foreign_keys=ON e timeout de cinco segundos. Operações de base de dados executam em threads com ligações locais e transações curtas. `payment_orders` fixa o montante por compra; `payment_attempts` guarda tentativas concluídas, com índice que permite apenas um SUCCESS por compra. Não há limpeza automática. O diretório local `payment/data/` está ignorado pelo Git.
 
-Sucessos são recuperáveis após reinício usando o mesmo ficheiro. Preservar todo o diretório da base, incluindo ficheiros WAL auxiliares; não copiar apenas o .db de uma base ativa. Volumes e infraestrutura serão integrados com a Pessoa 3.
+Sucessos são recuperáveis após reinício usando o mesmo ficheiro. Preservar todo o diretório da base, incluindo ficheiros WAL auxiliares; não copiar apenas o .db de uma base ativa.
 
 **Coordenação da etapa 6:** um asyncio.Lock por order_id protege o processamento inteiro. Pedidos repetidos aguardam sem novo timeout interno e consultam novamente o resultado: primeiro sucesso 201, restantes 200 com o mesmo objeto. Montante diferente continua a devolver 409. Compras diferentes usam locks independentes. O registo conta detentores e pedidos à espera, removendo a entrada quando não há referências. Alterações do registo não têm await e são indivisíveis no mesmo event loop.
 
@@ -1171,9 +1149,9 @@ Validação da etapa 11: 99 testes aprovados (89 anteriores + 10 novos), com rel
 
 **Origem: Executar em contentor — etapa 12.**
 
-Validação concluída em 18/11/2026: imagem ticketmei-payment:local construída após o utilizador desligar o Kubernetes que esgotava a memória. Os 99 testes locais passaram. No contentor: Python 3.13.18, UID/GID 10001, volume novo gravável sem correção manual, HEALTHCHECK healthy e endpoints disponíveis. Imagem sem .venv, testes, dados locais ou httpx de desenvolvimento. Confirmados 201/200/409/422, falha simulada 500 e recuperação após reposição. Um atraso de 1 s demorou 1,031 s mantendo configuração e scraping responsivos. Counter e Histogram registaram sete pedidos. Após remover e recriar o contentor no mesmo volume, recuperou o pagamento original com 200; métricas e configuração reiniciaram a zero. Contentores e volume temporários removidos, imagem local mantida. A etapa 12 está concluída; integração em Compose/Kubernetes e publicação ainda não foram realizadas.
+Validação concluída em 18/11/2026: imagem ticketmei-payment:local construída após o utilizador desligar o Kubernetes que esgotava a memória. Os 99 testes locais passaram. No contentor: Python 3.13.18, UID/GID 10001, volume novo gravável sem correção manual, HEALTHCHECK healthy e endpoints disponíveis. Imagem sem .venv, testes, dados locais ou httpx de desenvolvimento. Confirmados 201/200/409/422, falha simulada 500 e recuperação após reposição. Um atraso de 1 s demorou 1,031 s mantendo configuração e scraping responsivos. Counter e Histogram registaram sete pedidos. Após remover e recriar o contentor no mesmo volume, recuperou o pagamento original com 200; métricas e configuração reiniciaram a zero. Contentores e volume temporários removidos, imagem local mantida.
 
-**Origem: Próximas etapas.**
+**Etapa 6 — Concorrência e cancelamento.**
 
 Validação da etapa 6: 40 testes aprovados (os 29 anteriores e 11 de concorrência/cancelamento). Os testes usam eventos para controlar a ordem, incluindo cancelamentos repetidos durante gravação, limpeza de locks, compras independentes e um histórico FAILED preparado diretamente na base. Uvicorn real confirmou 20 pedidos simultâneos: um 201, dezanove 200, corpos idênticos e uma única tentativa guardada; conflito 409 e recuperação após reinício também confirmados. Os processos temporários foram encerrados.
 
@@ -1185,13 +1163,13 @@ OpenAI Codex apoiou o diagnóstico e a otimização do Order para 50 pedidos/s, 
 
 | Ferramenta | Utilização |
 |---|---|
-| OpenAI Codex | Apoio ao desenvolvimento e à validação de Catalog, Notification e Payment (API, SQLite, idempotência, falhas, métricas, testes e contentor), aos manifestos anteriores e à preparação documental das integrações e do teste de carga. O apoio incluiu a correção da cobrança tardia após compensação da Saga, os testes e a documentação. O novo ensaio k6 não foi executado.
+| OpenAI Codex | Apoio ao desenvolvimento e à validação de Catalog, Notification e Payment (API, SQLite, idempotência, falhas, métricas, testes e contentor), aos manifestos anteriores e à preparação documental das integrações e do teste de carga. O apoio incluiu a correção da cobrança tardia após compensação da Saga, os testes e a documentação. Em 30/12/2026, o Codex executou os testes unitários e os ensaios k6 da Parte II e atualizou a documentação.
 | GitHub Copilot | Coautor dos commits automáticos de atualização das imagens em `k8s/` |
 | Claude Code | Análise da conformidade com o enunciado, importação do dashboard RabbitMQ-Overview, desenvolvimento dos testes k6 e documentação; desenvolvimento do serviço Inventory (contrato HTTP, código, testes, Dockerfile, script de carregamento de stock e documentação); endpoint de consulta `GET /payments/orders/{order_id}` do Payment, tratamento do circuito aberto e das falhas definitivas na Saga, e reconciliação de pagamentos desconhecidos e reservas paradas |
 
 Na correção da intermitência do teste k6 da Saga (17/12), o Claude Code apoiou o diagnóstico com logs e medições, a serialização das escritas SQLite no Payment (`payments_repository.py`), a espera por stock em Sagas concorrentes no Order e o ajuste do instante de leitura do teste `k6/saga.js`; os testes unitários e as 5 execuções do k6 foram executados localmente.
 
-OpenAI Codex apoiou a criação da estrutura FastAPI, modelos, validações, endpoint, persistência SQLite, testes, documentação e verificações locais das etapas 3–12. Também apoiou os roteiros das etapas 13.1–16.1 e a atualização dos READMEs; não executou o ensaio de carga nesta preparação.
+OpenAI Codex apoiou a criação da estrutura FastAPI, modelos, validações, endpoint, persistência SQLite, testes, documentação e verificações locais das etapas 3–12. Também apoiou os roteiros das etapas 13.1–16.1 e a atualização dos READMEs.
 
 ## Autores
 

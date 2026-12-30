@@ -1,6 +1,6 @@
 # Integração Order–Payment — entrega à Pessoa 1
 
-Estado em 18/11/2026: **etapa 13.1 preparada; etapa 13 pendente de validação conjunta**. O utilizador mantém a Pessoa 2: Catalog, Notification e Payment.
+> **Roteiro histórico de 18/11/2026.** As etapas e tarefas abaixo refletem o planeamento inicial. Para a implementação atual, consulte o [README](../README.md#estado-da-parte-ii) e a [verificação de 30/12/2026](verificacao-parte-ii-2026-12-30.md).
 
 Payment está implementado e validado isoladamente: 99 testes locais aprovados, imagem `ticketmei-payment:local`, execução Docker healthy e persistência após recriar o contentor. Isto não comprova a integração com Order. Na branch local inspecionada, Order ainda devolve 202/PENDING, publica imediatamente OrderCreated e não chama Payment. As referências remotas guardadas localmente também não mostraram a nova implementação; não foi feito fetch nem se conclui daí que a Pessoa 1 não tenha trabalho noutra branch.
 

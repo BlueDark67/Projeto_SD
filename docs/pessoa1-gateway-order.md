@@ -7,16 +7,15 @@ com Redis e respetivos manifestos Kubernetes.
 
 ## 1. Order Service
 
-### HTTP 202 Accepted
+### Criação de encomendas
 
-O endpoint POST /orders devolve HTTP 202 quando a compra
-é aceite para processamento assíncrono.
+O Order reserva os bilhetes no Inventory e solicita o pagamento. Se o pagamento for aprovado, `POST /orders` devolve HTTP 201 com a compra em estado `CONFIRMED`. Os restantes cenários estão descritos no [README](../README.md#order).
 
 ### Limite de bilhetes
 
 O máximo de bilhetes por compra é configurado através de:
 
-MAX_TICKETS_PER_ORDER=10
+MAX_TICKETS_PER_ORDER=4
 
 Pedidos que ultrapassem este limite devolvem HTTP 422.
 
@@ -40,16 +39,11 @@ Estados suportados:
 - CANCELLED
 - FAILED
 
-O preço utilizado na demonstração é configurado através
-de TICKET_PRICE_EUR, com valor provisório de 10.00.
+O Order consulta o preço base no Catalog e multiplica-o pela quantidade de bilhetes.
 
 ### RabbitMQ
 
-Após a criação de uma compra, o serviço publica um evento
-OrderCreated na fila definida por RABBITMQ_QUEUE.
-
-Se a publicação falhar, a compra assume o estado FAILED
-e o serviço devolve HTTP 503.
+A confirmação e o evento `OrderCreated` são guardados na mesma transação SQLite. Se o RabbitMQ estiver indisponível, a compra continua confirmada e o processo de publicação volta a tentar enviar o evento da outbox.
 
 ## 2. API Gateway
 
@@ -91,56 +85,13 @@ Foram criados os seguintes manifestos:
 - k8s/order/deployment.yaml
 - k8s/order/service.yaml
 
-O Gateway está configurado com duas réplicas.
+O Gateway tem duas réplicas no cluster local e uma no [cluster global](../k8s-global/README.md). O Order usa uma réplica e guarda as compras em SQLite num volume persistente em cada cluster.
 
-O Order utiliza uma réplica, uma vez que atualmente
-armazena as compras em memória.
+## 5. Testes
 
-O funcionamento completo depende de RabbitMQ, Redis
-e dos restantes serviços de infraestrutura no cluster.
+O [teste de indisponibilidade do RabbitMQ](../order/tests/test_order_failed.py) verifica que a compra permanece confirmada quando a publicação falha. Para executar os testes do Order, consulte as [instruções de testes unitários](../README.md#testes-unitários).
 
-## 5. Testes realizados
-
-### Docker Compose
-
-- POST /orders válido: HTTP 202 — PASSOU
-- Compra com 11 bilhetes: HTTP 422 — PASSOU
-- Teste histórico com a janela anterior de 60 segundos: HTTP 429 — PASSOU
-- Publicação OrderCreated no RabbitMQ — PASSOU
-- Notification registou order_id e SENT — PASSOU
-- Redis PING — PONG
-- Prometheus: 6/6 targets UP
-
-### Teste automático
-
-Ficheiro:
-
-order/tests/test_order_failed.py
-
-Comando:
-
-cd order
-py -m pytest tests/test_order_failed.py -v
-
-Resultado:
-
-1 passed
-
-O teste simula uma falha na publicação RabbitMQ e
-confirma HTTP 503 e estado FAILED.
-
-### Kubernetes
-
-- Namespace ticketmei criado
-- Imagens Gateway e Order importadas
-- Gateway: 2/2 réplicas Running
-- GET /: HTTP 200
-- GET /metrics: HTTP 200
-
-Pendente de integração:
-- Fluxo completo de compra em Kubernetes
-- Validação do Rate Limiter entre duas réplicas
-- Integração com Prometheus, GHCR e ArgoCD
+A [verificação de 30/12/2026](verificacao-parte-ii-2026-12-30.md) descreve os resultados das compras, das notificações e do limite por IP nos dois ambientes. O limite funcionou localmente. No cluster global, seis ligações separadas do mesmo cliente chegaram à validação em menos de um segundo.
 
 ## 6. Utilização de IA
 
