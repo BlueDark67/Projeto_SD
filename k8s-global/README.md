@@ -17,6 +17,13 @@ O Gateway usa o IP encaminhado pelo Traefik para limitar as compras a cinco pedi
 
 **Limitação observada na rede da universidade.** Na mesma ligação, o sexto pedido em menos de um segundo devolveu 429 com `Retry-After: 1`. Em ligações separadas do mesmo cliente, o Gateway recebeu três IPs internos diferentes e os seis pedidos chegaram à validação. O limite aplica-se ao IP recebido. Para garantir um contador por IP de cliente entre ligações, a infraestrutura partilhada precisa de preservar a origem até ao Traefik. Essa configuração está fora do namespace `grupo05`.
 
+### Verificar o IP de origem
+
+1. A partir de um cliente externo e sem outras compras desse IP, executar `k6 run -e BASE_URL=http://grupo05.10.2.15.161.nip.io k6/rate-limit.js`. Esperam-se cinco respostas 422, uma 429 e, após 1,1 s, outra 422. A [suite interna](k6/README.md) contacta o Service e não percorre o Ingress.
+2. Se faltarem os 429, comparar o IP recebido pelo balanceador, pelo Traefik e pelo Gateway nas seis ligações. A administração do cluster pode assim identificar onde a origem muda. Manter a confiança em cabeçalhos encaminhados restrita aos proxies autorizados.
+3. Se a tradução de endereços acontecer no encaminhamento entre nós, a administração pode avaliar `spec.externalTrafficPolicy: Local` no **Service externo do Traefik**, garantindo que o balanceador só envia tráfego para nós com endpoints locais prontos. Ver [preservação do IP de origem no Kubernetes](https://kubernetes.io/docs/tutorials/services/source-ip/). Se a origem já chegar alterada ao cluster, é preciso preservá-la no balanceador anterior. O Service interno do Gateway fica inalterado.
+4. Após a correção, repetir o teste externo e confirmar que dois clientes com IPs distintos têm contadores independentes.
+
 ## Publicação
 
 1. A primeira instalação regista [application.yaml](application.yaml) no Argo CD. A aplicação já está registada. Este ficheiro fica fora dos recursos que o Kustomize instala no namespace.

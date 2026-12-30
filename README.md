@@ -8,7 +8,7 @@ Plataforma de venda de bilhetes para eventos, construída com uma arquitetura de
 - **Fase 2.** O Order coordena a Saga de compra. Reserva bilhetes no [Inventory](#inventory), solicita o pagamento e confirma a compra. Se o pagamento falhar definitivamente, liberta a reserva. Após a confirmação, publica `OrderCreated` através da outbox para o [Notification](#notification).
 - **Infraestrutura.** Os seis microsserviços estão integrados no Docker Compose, nos manifestos Kubernetes [locais](#implementação-em-kubernetes) e [globais](k8s-global/README.md), na [monitorização](#monitorização) e no [CI/CD](#cicd).
 
-Na [verificação de 30/12/2026](docs/verificacao-parte-ii-2026-12-30.md), passaram 366 testes unitários. O [ensaio da Saga](#teste-de-carga-k6-da-fase-2-saga) confirmou 20 compras e 980 compensações. O [ensaio do circuit breaker](#teste-de-carga-k6-da-parte-ii-circuit-breaker) manteve 50 pedidos/s diretamente no Order, mas excedeu os limites de latência antes e depois da degradação. A verificação identificou também falhas no limite por IP no cluster global e na resposta a compras simultâneas sem stock.
+Após a [verificação de 30/12/2026](docs/verificacao-parte-ii-2026-12-30.md), as [correções e novas execuções](docs/k6-clusters-2026-12-30.md) passaram 376 testes Python e os seis cenários k6 num ambiente isolado do Kubernetes local. A suite completa confirmou 20 compras e 980 compensações e cumpriu os limites do circuit breaker a 50 pedidos/s. No global, o limite por IP continua a falhar em ligações separadas e as imagens corrigidas aguardam publicação e validação.
 
 ## Índice
 
@@ -243,17 +243,12 @@ kubectl logs -n ticketmei deployment/notification --since=5m |
     Select-String -SimpleMatch $compra.order_id
 ```
 
-Para confirmar o rate limiter (o sexto pedido no mesmo minuto recebe `429`):
+Para confirmar o rate limiter, enviar seis pedidos do mesmo IP na mesma janela de um segundo. O sexto recebe `429`. Para evitar que as compras demorem mais do que a janela, o [teste k6](k6/rate-limit.js) envia os seis pedidos em paralelo com quantidade zero.
 
 ```powershell
-1..6 | ForEach-Object {
-    try {
-        (Invoke-WebRequest -UseBasicParsing -Method Post -Uri http://localhost:30080/orders `
-            -ContentType application/json -Body $corpo).StatusCode
-    } catch {
-        [int]$_.Exception.Response.StatusCode
-    }
-}
+Start-Sleep -Milliseconds 1100
+docker run --rm --volume "${PWD}/k6:/scripts:ro" grafana/k6:0.54.0 run `
+    --no-usage-report -e BASE_URL=http://host.docker.internal:30080 /scripts/rate-limit.js
 ```
 
 ### Recursos implementados
@@ -415,7 +410,7 @@ Para demonstrar uma atualização automática:
 
 | Método | Endpoint | Descrição |
 |---|---|---|
-| GET | `/events` | Encaminha para `Catalog /events`. Devolve `502` se o Catalog responder com erro e `503` se estiver indisponível |
+| GET | `/events` | Cada réplica do Gateway guarda a lista válida durante um segundo. Ao atualizar, devolve `502` se o Catalog responder com erro e `503` se estiver indisponível. A consulta por ID continua direta. |
 | POST | `/orders` | Aplica o rate limiter e encaminha para `Order /orders`. Devolve `503` se o Order estiver indisponível |
 | GET | `/metrics` | Métricas Prometheus |
 
@@ -501,7 +496,7 @@ A compra guardada tem `order_id`, `customer_id`, `event_id`, `quantity`, `email`
 | `CB_FAILURE_THRESHOLD` | `3` | Falhas ou respostas lentas consecutivas que abrem o circuito |
 | `CB_LATENCY_THRESHOLD` | `5` (`2` em Compose e Kubernetes) | Latência (s) a partir da qual uma resposta conta como falha; tem de ser inferior a `PAYMENT_TIMEOUT` |
 | `PAYMENT_MAX_CONCURRENCY` | `8` | Chamadas ao Payment em simultâneo. As restantes esperam uma vaga e essa espera não conta para `CB_LATENCY_THRESHOLD`. Se o circuito abrir durante a espera, a chamada falha logo sem contactar o Payment. Evita que uma rajada (por exemplo, 20 pagamentos ao mesmo tempo na Saga) faça as últimas chamadas parecer lentas e abra o circuito. |
-| `STOCK_WAIT_SECONDS` | `30` | Se o Inventory recusar por falta de stock mas existirem outras Sagas do mesmo evento em curso (podem ainda libertar bilhetes na compensação), o Order espera que uma termine (até este limite) e repete a reserva. Só devolve 409 quando nenhuma outra Saga do evento está em curso. |
+| `STOCK_WAIT_SECONDS` | `10` | Prazo total para aguardar reservas já obtidas pelo mesmo processo do Order para o evento. Quando uma termina, a compra pode repetir a reserva. Sem reservas ativas ou esgotado o prazo, a falta de stock devolve 409. |
 | `CB_RECOVERY_TIMEOUT` | `15` | Tempo (s) em OPEN antes de passar a HALF-OPEN |
 | `SAGA_RECOVERY_INTERVAL_SECONDS` | `10` | Intervalo (s) do worker de recuperação da Saga |
 | `SAGA_RESERVATION_RECOVERY_GRACE_SECONDS` | `60` | Carência (s) antes de retomar ou reconciliar uma Saga parada; deve exceder o tempo máximo de uma chamada ao Payment com retries |
@@ -636,7 +631,7 @@ Invoke-RestMethod -Method Post -Uri http://127.0.0.1:8004/payments/configure-fau
 
 ##### Atrasos e reposição — etapa 9
 
-Depois de decidir SUCCESS/FAILED pelo snapshot, o serviço aguarda asyncio.sleep(delay_seconds) apenas se o atraso for positivo. A espera aplica-se aos dois resultados. Só depois gera UUID e processed_at UTC, guarda a tentativa e responde após commit. Não mantém ligação/transação SQLite aberta durante a espera; apenas o lock daquela compra. Outras compras e o endpoint de configuração continuam disponíveis.
+Depois de decidir SUCCESS/FAILED pelo snapshot, o serviço aguarda asyncio.sleep(delay_seconds) apenas se o atraso for positivo. A espera aplica-se aos dois resultados. Só depois gera UUID e processed_at UTC, guarda a tentativa e responde após commit. Durante a espera mantém apenas o lock daquela compra. A ligação SQLite fica disponível para outras compras, sem transação aberta. O endpoint de configuração continua disponível.
 
 Repor ambos os campos a zero restaura as próximas tentativas, sem reinício. Uma tentativa em curso mantém a taxa e o atraso originais; a reposição não encurta a sua espera. Pedidos ainda à espera do lock capturam a configuração quando iniciarem o processamento. Um duplicado de um sucesso aguarda o processamento original, recupera-o com 200 e não executa novo atraso.
 
@@ -673,7 +668,7 @@ Contrato da mensagem publicada pelo Order:
 
 ### Inventory
 
-Guarda o stock de bilhetes por evento (`event_id`, `total_tickets`, `available_tickets`) na sua própria base SQLite. Porta interna 8005. Pedidos, respostas e códigos de erro estão no [contrato HTTP](docs/inventory-api-contract.md).
+Guarda o stock de bilhetes por evento (`event_id`, `total_tickets`, `available_tickets`) na sua própria base SQLite. O processo reutiliza uma ligação com acesso exclusivo durante cada operação. As reservas e libertações continuam a usar transações atómicas. Porta interna 8005. Pedidos, respostas e códigos de erro estão no [contrato HTTP](docs/inventory-api-contract.md).
 
 Em Compose, o Inventory está disponível em `inventory:8005` na rede interna. Em Kubernetes local, a NetworkPolicy permite ligações dos pods Order e Prometheus no namespace `ticketmei`. Nos dois ambientes, o Prometheus recolhe `/metrics` a cada 5 segundos. A consulta `up{job=~"inventory|order"}` deve devolver 1 para cada alvo ativo. Em Kubernetes local, os alvos são descobertos pelas anotações dos pods.
 
@@ -905,7 +900,7 @@ Para escolher outra suite, alterar `SUITE=all` nos argumentos de [job.yaml](k6/j
 
 O Job define `LOCAL_TEST_EVENTS=true`. As compras de carga usam os eventos 101–120, com 200 000 bilhetes cada e um mínimo de 20 000 disponíveis no início. A Saga escolhe o primeiro evento `k6 Saga` com os 20 bilhetes livres (121–150). O k6 inicializa apenas stock em falta e preserva as reservas anteriores. Há 30 execuções da Saga por catálogo novo. Quando se esgotarem, acrescentar eventos com nomes `k6 Saga <id>`, IDs novos e 20 bilhetes ao ConfigMap do Catalog e atualizar a anotação `ticketmei/catalog-version` para recarregar os dados.
 
-No período normal e após recuperação, o teste exige mais de 99% de confirmações. Na transição, durante a degradação e na margem de recuperação, aceita também os dois erros 503 previstos pelo Order para circuito aberto e resultado de pagamento incerto. Um 503 com outra mensagem continua a falhar em `orders_unexpected`. Os contadores `orders_insufficient_stock` e `orders_transport_failures` ajudam a distinguir falta de stock e falhas de transporte.
+No período normal e após recuperação, o teste exige mais de 99% de confirmações. Na transição, durante a degradação e na margem de recuperação, aceita também os dois erros 503 previstos pelo Order para circuito aberto e resultado de pagamento incerto. Apenas nessa janela e com `FAULT_MODE=errors`, o teste contabiliza um 502 `Payment rejected` em `orders_payment_rejected` se as APIs de Order e Payment confirmarem o mesmo identificador, montante e estado `FAILED`. Os restantes 502 e 503 falham em `orders_unexpected`. Os contadores `orders_insufficient_stock` e `orders_transport_failures` distinguem falta de stock e falhas de transporte.
 
 **Validação no Docker Desktop em 15/12/2026.** A suite completa passou todos os limiares com o stock isolado e o Order limitado a 2 CPUs. Após separar o segundo de transição, a repetição de `--suite resilience` registou 13 551 verificações bem-sucedidas a 50 pedidos/s, zero iterações perdidas e zero respostas inesperadas. As 3 000 compras de referência e as 3 001 após recuperação foram confirmadas. Durante os 120 s de degradação, o p95 dos 5 749 fallbacks foi de 89,39 ms. Houve 254 resultados de pagamento incertos, três na transição e 251 na degradação.
 
@@ -921,7 +916,7 @@ O [teste](./k6/saga.js) usa 20 bilhetes do evento 100 no Compose e na CI ou de u
 
 Os 1 000 VUs lançam uma compra cada no mesmo segundo diretamente ao Order. O Order admite até `MAX_CHECKOUTS_PER_EVENT` compras em curso por evento e processo (20 por omissão), mantendo a vaga até terminar o checkout. A limitação distribui a carga e permite reutilizar os bilhetes libertados. O Inventory garante a reserva atómica. O perfil é determinístico e mede a compensação sob falhas controladas.
 
-O k6 exige 20 confirmações, 980 compensações e zero rejeições por falta de stock. Verifica cada encomenda, preço e pagamento pelas APIs, o stock final e os contadores de libertações. Compara a duração média das Sagas e o p95 HTTP por resultado. A latência HTTP inclui a espera em fila.
+O k6 exige 1 000 iterações completas, 20 confirmações, 980 compensações e zero rejeições por falta de stock. Após o segundo de arranque e o prazo de 120 s das compras, distribui as leituras de estado pelos 30 s seguintes. Verifica cada encomenda, preço e pagamento pelas APIs, o stock final e os contadores de libertações. Compara a duração média das Sagas e o p95 HTTP por resultado. A latência HTTP inclui a espera em fila.
 
 ### Teste de carga k6 da Parte II (circuit breaker)
 
@@ -1109,7 +1104,7 @@ O Gateway não guarda estado. O Redis guarda apenas contadores temporários, sem
 
 O diretório e o esquema são criados no lifespan, sem efeitos de escrita ao importar a aplicação. O arranque falha se a base não puder ser inicializada; não existe fallback para memória.
 
-Por omissão, SQLite usa WAL e `synchronous=NORMAL` (um crash do sistema operativo pode perder as últimas transações; a idempotência por order_id protege o retry), foreign_keys=ON e timeout de cinco segundos. Operações de base de dados executam em threads com ligações locais e transações curtas. `payment_orders` fixa o montante por compra; `payment_attempts` guarda tentativas concluídas, com índice que permite apenas um SUCCESS por compra. Não há limpeza automática. O diretório local `payment/data/` está ignorado pelo Git.
+Por omissão, SQLite usa WAL e `synchronous=NORMAL`, foreign_keys=ON e timeout de cinco segundos. Uma falha do sistema operativo pode perder as últimas transações. A idempotência por order_id protege a repetição do pedido. O Payment reutiliza uma ligação por processo. As threads acedem à ligação à vez em operações curtas, libertando-a antes de qualquer atraso simulado. `payment_orders` fixa o montante por compra e `payment_attempts` guarda tentativas concluídas, com índice que permite apenas um SUCCESS por compra. Não há limpeza automática. O diretório local `payment/data/` está ignorado pelo Git.
 
 Sucessos são recuperáveis após reinício usando o mesmo ficheiro. Preservar todo o diretório da base, incluindo ficheiros WAL auxiliares; não copiar apenas o .db de uma base ativa.
 

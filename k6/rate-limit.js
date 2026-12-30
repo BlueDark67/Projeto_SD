@@ -41,12 +41,15 @@ export function rateLimit() {
 
   const responses = http.batch(requests);
 
-  check(responses, {
+  const limited = check(responses, {
     'five requests reach Order': (results) =>
       results.filter((r) => r.status === 422).length === 5,
     'one request is rate limited': (results) =>
       results.filter((r) => r.status === 429).length === 1,
   });
+  if (!limited) {
+    console.error(`Limite por IP, esperados cinco 422 e um 429, recebidos [${responses.map(r => r.status).join(', ')}]`);
+  }
 
   // A margem de 100 ms permite que a janela de um segundo expire no Redis.
   sleep(1.1);

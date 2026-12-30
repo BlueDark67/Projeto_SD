@@ -46,8 +46,9 @@ def create_app(database_path: str | Path | None = None) -> FastAPI:
         )
         repository = PaymentsRepository(path)
         await to_thread(repository.initialize)
-        app.state.payments_service = PaymentsService(repository)
-        yield
+        with repository.session():
+            app.state.payments_service = PaymentsService(repository)
+            yield
 
     app = FastAPI(title="TicketMEI Payment", lifespan=lifespan)
     app.state.metrics = PaymentMetrics()

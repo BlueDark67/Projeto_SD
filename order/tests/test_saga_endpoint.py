@@ -639,7 +639,36 @@ async def test_no_stock_is_definitive_when_nothing_else_is_in_flight(database, o
 
 
 @pytest.mark.asyncio
-async def test_no_stock_after_confirmed_saga_is_rejected_once_it_finishes(database, order_data):
+async def test_sold_out_buyers_do_not_wait_for_each_other(database, order_data):
+    inventory = FakeInventory(0)
+    paying = AsyncMock()
+    all_started = asyncio.Event()
+    calls = 0
+
+    async def reserve(**kwargs):
+        nonlocal calls
+        calls += 1
+        if calls == 4:
+            all_started.set()
+        await all_started.wait()
+        return await inventory.reserve(**kwargs)
+
+    with (
+        patch("services.saga_orchestrator.reserve_inventory", reserve),
+        patch("services.saga_orchestrator.process_payment", paying),
+    ):
+        results = await asyncio.wait_for(asyncio.gather(*[
+            create_order(OrderCreate(**order_data)) for _ in range(4)
+        ]), 2)
+
+    assert [r.status_code for r in results] == [409] * 4
+    assert calls == 4
+    paying.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("timeout_first", [False, True], ids=["confirmed", "stock-timeout"])
+async def test_no_stock_while_another_buyer_holds_the_ticket(database, order_data, timeout_first):
     inventory = FakeInventory(1)
     paying = asyncio.Event()
     resume = asyncio.Event()
@@ -650,14 +679,19 @@ async def test_no_stock_after_confirmed_saga_is_rejected_once_it_finishes(databa
         return payment_response(201, {"status": "SUCCESS"})
 
     with (
+        patch("main.STOCK_WAIT_SECONDS", 0.05 if timeout_first else 10),
         patch("services.saga_orchestrator.reserve_inventory", inventory.reserve),
         patch("services.saga_orchestrator.process_payment", pay),
     ):
         first = asyncio.create_task(create_order(OrderCreate(**{**order_data, "quantity": 1})))
         await asyncio.wait_for(paying.wait(), 2)
         second = asyncio.create_task(create_order(OrderCreate(**{**order_data, "quantity": 1})))
-        await asyncio.sleep(0.05)
-        assert not second.done()
+        if timeout_first:
+            assert (await asyncio.wait_for(second, 2)).status_code == 409
+            assert not first.done()
+        else:
+            await asyncio.sleep(0.05)
+            assert not second.done()
         resume.set()
         assert (await asyncio.wait_for(first, 2)).status == OrderStatus.CONFIRMED
         assert (await asyncio.wait_for(second, 2)).status_code == 409

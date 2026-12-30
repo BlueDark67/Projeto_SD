@@ -1,5 +1,6 @@
 import os
 import sqlite3
+import threading
 from contextlib import contextmanager
 from pathlib import Path
 from uuid import UUID
@@ -26,10 +27,34 @@ class InventoryRepository:
         self.journal_mode = os.getenv("SQLITE_JOURNAL_MODE", "WAL").upper()
         if self.journal_mode not in {"DELETE", "WAL"}:
             raise ValueError("SQLITE_JOURNAL_MODE must be DELETE or WAL")
+        self._connection_lock = threading.Lock()
+        self._shared: sqlite3.Connection | None = None
+
+    @contextmanager
+    def session(self):
+        """Reuse one connection for the app lifetime, never across simultaneous operations."""
+        with self._new_connection() as connection:
+            self._shared = connection
+            try:
+                yield
+            finally:
+                with self._connection_lock:
+                    self._shared = None
 
     @contextmanager
     def _connection(self):
-        connection = sqlite3.connect(self.database_path, timeout=5, isolation_level=None)
+        with self._connection_lock:
+            if self._shared is not None:
+                yield self._shared
+                return
+        with self._new_connection() as connection:
+            yield connection
+
+    @contextmanager
+    def _new_connection(self):
+        connection = sqlite3.connect(
+            self.database_path, timeout=5, isolation_level=None, check_same_thread=False,
+        )
         try:
             connection.row_factory = sqlite3.Row
             sync_mode = "FULL" if self.journal_mode == "DELETE" else "NORMAL"

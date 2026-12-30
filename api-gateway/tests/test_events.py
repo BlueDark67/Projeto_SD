@@ -37,7 +37,7 @@ def catalog_http(monkeypatch):
 
 
 @pytest.fixture
-def client():
+def client(catalog_http):
     with TestClient(app) as test_client:
         yield test_client
 
@@ -103,6 +103,26 @@ def test_event_listing_still_works(client, catalog_http):
     assert response.status_code == 200
     assert response.json() == [EVENT]
     assert str(catalog_http.call_args.args[0].url) == "http://catalog:8001/events"
+
+
+def test_listing_refreshes_after_one_second(client, catalog_http, monkeypatch):
+    clock = Mock(return_value=100.0)
+    monkeypatch.setattr(catalog_service, "monotonic", clock)
+    catalog_http.return_value = httpx.Response(200, json=[EVENT])
+    assert client.get("/events").json() == [EVENT]
+    catalog_http.return_value = httpx.Response(200, json=[])
+    assert client.get("/events").json() == [EVENT]
+    catalog_http.assert_called_once()
+    clock.return_value = 101.0
+    assert client.get("/events").json() == []
+    assert catalog_http.call_count == 2
+
+
+@pytest.mark.parametrize("response", [httpx.Response(500), httpx.Response(200, json={})])
+def test_listing_does_not_cache_failures(client, catalog_http, response):
+    catalog_http.side_effect = [response, httpx.Response(200, json=[EVENT])]
+    assert client.get("/events").status_code == 502
+    assert client.get("/events").json() == [EVENT]
 
 
 def test_detail_metrics_group_different_event_ids(client, catalog_http):

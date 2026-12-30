@@ -274,6 +274,22 @@ class ConcurrencyTests(unittest.IsolatedAsyncioTestCase):
 
 
 class WriteSerializationTests(unittest.TestCase):
+    def test_application_session_reuses_then_closes_connection(self):
+        with tempfile.TemporaryDirectory() as directory:
+            repository = PaymentsRepository(Path(directory) / "payments.db")
+            repository.initialize()
+            with repository.session():
+                with repository._connection() as first:
+                    with self.assertRaises(RuntimeError):
+                        with repository._transaction(first):
+                            first.execute("INSERT INTO payment_orders VALUES ('test', '1.00')")
+                            raise RuntimeError("abort")
+                with repository._connection() as second:
+                    self.assertIs(first, second)
+                    self.assertEqual(second.execute("SELECT COUNT(*) FROM payment_orders").fetchone()[0], 0)
+            with self.assertRaises(sqlite3.ProgrammingError):
+                first.execute("SELECT 1")
+
     def test_writers_queue_on_a_process_lock_instead_of_sqlite_busy_wait(self):
         # SQLite's busy handler is unfair: with 20 writers one request waited 3 s and
         # the Order circuit breaker (2 s limit) opened. Writers must wait on a lock.

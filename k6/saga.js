@@ -11,8 +11,8 @@ const INVENTORY_URL = __ENV.INVENTORY_URL || 'http://inventory:8005';
 const VUS = 1000;
 const TICKETS = 20;
 const COMPENSATION_SAMPLES = VUS - TICKETS;
-// The burst drains in 30-40 s (measured); polling Order /metrics from 1000 VUs times out.
-const MIN_DRAIN_MS = 60000;
+const CHECKOUT_TIMEOUT_S = 120;
+const READ_SPACING_MS = 30;
 const EXPECTED_CHECKOUT = http.expectedStatuses(201, 502);
 
 const confirmed = new Counter('saga_burst_confirmed');
@@ -28,12 +28,14 @@ export const options = {
       executor: 'per-vu-iterations',
       vus: VUS,
       iterations: 1,
-      maxDuration: '3m',
+      maxDuration: '3m20s',
+      gracefulStop: '10s',
     },
   },
   thresholds: {
     'checks{stage:burst_dispatch}': ['rate==1'],
     'checks{stage:persisted_state}': ['rate==1'],
+    'iterations{scenario:purchase_burst}': [`count==${VUS}`],
     dropped_iterations: ['count==0'],
     saga_burst_confirmed: [`count==${TICKETS}`],
     saga_verified_compensations: [`count==${COMPENSATION_SAMPLES}`],
@@ -76,7 +78,7 @@ function checkout(eventId, email) {
   return http.post(
     `${ORDER_URL}/orders`,
     JSON.stringify({ event_id: eventId, quantity: 1, email }),
-    { headers: HEADERS, responseCallback: EXPECTED_CHECKOUT, timeout: '120s' }
+    { headers: HEADERS, responseCallback: EXPECTED_CHECKOUT, timeout: `${CHECKOUT_TIMEOUT_S}s` }
   );
 }
 
@@ -167,9 +169,10 @@ export function purchaseBurst({ eventId, price, startAt }) {
     checkoutLatency.add(response.timings.duration, { outcome });
   }
 
-  // Read back only after the burst drained: reads during it slow Order and Payment,
-  // which opens the circuit breaker and fails the remaining checkouts.
-  const readAt = startAt + MIN_DRAIN_MS + (exec.vu.idInTest % 100) * 50;
+  // Esperar pelo segundo de arranque e pelo timeout dos checkouts. Cada compra
+  // tem uma posição única, mesmo com outros cenários a usar VUs na mesma suite.
+  const readAt = startAt + (1 + CHECKOUT_TIMEOUT_S) * 1000
+    + exec.scenario.iterationInTest * READ_SPACING_MS;
   if (Date.now() < readAt) sleep(Math.max(0, readAt - Date.now()) / 1000);
   const consistent = persistedStateMatches(body.order_id, eventId, email, outcome, price);
   compensated.add(Number(consistent && outcome === 'compensated'));

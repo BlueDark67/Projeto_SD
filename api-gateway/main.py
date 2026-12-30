@@ -2,6 +2,7 @@ import time
 import os
 from contextlib import asynccontextmanager
 
+import httpx
 from redis.asyncio import Redis
 from fastapi import FastAPI, Request
 from fastapi.responses import Response
@@ -9,6 +10,7 @@ from prometheus_client import generate_latest, CONTENT_TYPE_LATEST
 
 from controllers.events_controller import router as events_router
 from controllers.orders_controller import router as orders_router
+from services.catalog_service import CatalogService
 from monitoring.metrics import (
     gateway_requests_total,
     gateway_request_duration_seconds
@@ -26,7 +28,10 @@ async def lifespan(app: FastAPI):
     )
 
     try:
-        yield
+        async with httpx.AsyncClient(timeout=5.0) as client:
+            app.state.http = client
+            app.state.catalog = CatalogService(client)
+            yield
 
     finally:
         await app.state.redis.aclose()

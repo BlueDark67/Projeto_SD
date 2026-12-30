@@ -40,6 +40,13 @@ class ReserveTests(InventoryTestCase):
         self.assertEqual(await self.available(), 20)
         self.assertEqual(self.reservations(), 0)
 
+    async def test_concurrent_reservations_reuse_the_open_connection(self):
+        with patch("repositories.inventory_repository.sqlite3.connect", wraps=sqlite3.connect) as connect:
+            results = await asyncio.gather(*(self.reserve(uuid4()) for _ in range(4)))
+            self.assertEqual([r.status_code for r in results], [200] * 4)
+            self.assertEqual(await self.available(), 16)
+            connect.assert_not_called()
+
     async def test_unknown_event_is_404(self):
         response = await self.reserve(uuid4(), event_id=99)
         self.assert_refused(response, 404, "EVENT_NOT_FOUND")

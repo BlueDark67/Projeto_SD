@@ -6,6 +6,7 @@ from uuid import uuid4
 import httpx
 import pytest
 from fastapi.testclient import TestClient
+from uvicorn.middleware.proxy_headers import ProxyHeadersMiddleware
 from prometheus_client.parser import (
     text_string_to_metric_families,
 )
@@ -58,7 +59,7 @@ def order_http(monkeypatch):
 
 
 @pytest.fixture
-def client():
+def client(order_http):
     with TestClient(app) as test_client:
         yield test_client
 
@@ -178,6 +179,22 @@ def test_order_lookup_does_not_use_redis_rate_limiter(
 
     assert response.status_code == 200
     limit.assert_not_awaited()
+
+
+@pytest.mark.parametrize(
+    "peer,expected_ip",
+    [("10.42.1.3", "192.0.2.10"), ("10.42.2.7", "192.0.2.10"), ("192.0.2.5", "192.0.2.5")],
+)
+def test_limit_key_uses_forwarded_ip_only_from_trusted_proxy(order_http, peer, expected_ip):
+    proxied = ProxyHeadersMiddleware(app, trusted_hosts="10.42.0.0/16")
+    with TestClient(proxied, client=(peer, 12345)) as proxy_client:
+        with patch.object(app.state.redis, "eval", new_callable=AsyncMock, return_value=[6, 1]) as limit:
+            response = proxy_client.post(
+                "/orders", json={}, headers={"X-Forwarded-For": "192.0.2.10"}
+            )
+        assert response.status_code == 429
+        assert limit.await_args.args[2] == f"ticketmei:orders:rate:{expected_ip}"
+        order_http.assert_not_called()
 
 
 def test_order_creation_still_forwards_body_and_returns_202(

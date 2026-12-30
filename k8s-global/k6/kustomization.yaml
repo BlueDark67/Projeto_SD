@@ -1,0 +1,38 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: grupo05
+
+# Only included by the parent during an approved test window.
+resources:
+  - ../../k6
+  - networkpolicy.yaml
+
+patches:
+  - target:
+      kind: Job
+      name: k6
+    patch: |-
+      apiVersion: batch/v1
+      kind: Job
+      metadata:
+        name: k6
+        annotations:
+          argocd.argoproj.io/sync-wave: "2"
+      spec:
+        template:
+          spec:
+            enableServiceLinks: false
+            securityContext:
+              runAsNonRoot: true
+              runAsUser: 10001
+              runAsGroup: 10001
+              seccompProfile: {type: RuntimeDefault}
+            containers:
+              - name: k6
+                args: ["run", "--quiet", "--no-usage-report", "-e", "SUITE=all", "/scripts/load-test.js"]
+                securityContext:
+                  allowPrivilegeEscalation: false
+                  capabilities: {drop: ["ALL"]}
+                resources:
+                  requests: {cpu: 250m, memory: 512Mi}
+                  limits: {cpu: "2", memory: 2Gi}

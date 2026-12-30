@@ -1,0 +1,17 @@
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: ticketmei-from-k6
+spec:
+  podSelector:
+    matchExpressions:
+      - {key: app, operator: In, values: [api-gateway, catalog, order]}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels: {app: k6}
+      ports:
+        - port: 8000
+        - port: 8001
+        - port: 8002

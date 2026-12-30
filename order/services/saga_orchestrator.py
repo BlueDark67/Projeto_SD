@@ -92,9 +92,8 @@ async def reserve_for_saga(
     Resultado incerto:
         Saga -> RESERVATION_UNKNOWN
 
-    Sem stock: se `wait_for_stock` for dado e devolver True (outras Sagas do
-    evento ainda podem libertar bilhetes), a reserva e repetida (idempotente
-    por order_id); so uma recusa sem Sagas pendentes e definitiva.
+    Sem stock, repetir com o mesmo order_id apenas se uma reserva terminar
+    dentro do prazo de espera.
 
     Nunca processa o pagamento.
     """
@@ -121,11 +120,17 @@ async def reserve_for_saga(
         )
 
     try:
-        response = await reserve_inventory(
-            order_id=order.order_id,
-            event_id=order.event_id,
-            quantity=order.quantity,
-        )
+        while True:
+            response = await reserve_inventory(
+                order_id=order.order_id,
+                event_id=order.event_id,
+                quantity=order.quantity,
+            )
+            if (response.status_code != 409
+                    or _inventory_error_code(response) != "INSUFFICIENT_STOCK"
+                    or wait_for_stock is None
+                    or not await wait_for_stock()):
+                break
 
     except httpx.RequestError as error:
         logger.warning(
@@ -189,10 +194,6 @@ async def reserve_for_saga(
         response.status_code == 409
         and error_code == "INSUFFICIENT_STOCK"
     ):
-        if wait_for_stock is not None and await wait_for_stock():
-            await reserve_for_saga(order, wait_for_stock)
-            return
-
         abort_saga_without_reservation(
             order.order_id,
             current_state,

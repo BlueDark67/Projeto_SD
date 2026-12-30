@@ -17,31 +17,14 @@ ORDER_TIMEOUT = float(
 
 
 async def create_order_in_service(
+    client: httpx.AsyncClient,
     order_data: dict,
 ) -> httpx.Response:
-
-    async with httpx.AsyncClient(
-        timeout=ORDER_TIMEOUT,
-    ) as client:
-
-        response = await client.post(
-            f"{ORDER_URL}/orders",
-            json=order_data,
-        )
-
-        return response
+    return await client.post(f"{ORDER_URL}/orders", json=order_data, timeout=ORDER_TIMEOUT)
 
 
 async def get_order_from_service(
+    client: httpx.AsyncClient,
     order_id: UUID,
 ) -> httpx.Response:
-
-    async with httpx.AsyncClient(
-        timeout=ORDER_TIMEOUT,
-    ) as client:
-
-        response = await client.get(
-            f"{ORDER_URL}/orders/{order_id}"
-        )
-
-        return response
+    return await client.get(f"{ORDER_URL}/orders/{order_id}", timeout=ORDER_TIMEOUT)

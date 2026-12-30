@@ -1,5 +1,5 @@
 import http from 'k6/http';
-import { check } from 'k6';
+import { check, sleep } from 'k6';
 
 const BASE_URL = __ENV.BASE_URL || 'http://api-gateway:8000';
 const ORDER_URL = __ENV.ORDER_URL || 'http://order:8002';
@@ -57,6 +57,14 @@ function expectedError(method, url, body, status, checkName) {
 
 const NORMAL = { error_rate: 0, delay_seconds: 0 };
 function configureFaults(configuration, declines = 0) {
+  // Só a reposição é idempotente. Repetir a injeção reiniciaria as recusas.
+  if (applyFaults(configuration, declines)) return true;
+  if (declines || configuration.error_rate || configuration.delay_seconds) return false;
+  sleep(1);
+  return applyFaults(configuration, 0);
+}
+
+function applyFaults(configuration, declines) {
   const response = http.post(
     `${PAYMENT_URL}/payments/configure-faults?declines=${declines}`,
     JSON.stringify(configuration),

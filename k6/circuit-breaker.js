@@ -60,12 +60,15 @@ const outcomes = {
   confirmed: new Counter('orders_confirmed'), // 201 CONFIRMED
   fallback: new Counter('orders_fallback'), // 503, circuito OPEN
   unknown: new Counter('orders_payment_unknown'), // 503, Payment falhou
+  rejected: new Counter('orders_payment_rejected'), // 502, recusa persistida
   unexpected: new Counter('orders_unexpected'), // qualquer outra resposta
 };
 const fallbackDuration = new Trend('orders_fallback_duration', true);
 const stockFailures = new Counter('orders_insufficient_stock');
 const transportFailures = new Counter('orders_transport_failures');
-const faultStatuses = http.expectedStatuses(201, 503);
+const faultStatuses = FAULT_MODE === 'errors'
+  ? http.expectedStatuses(201, 502, 503)
+  : http.expectedStatuses(201, 503);
 
 export function circuitOptions(start = 0) {
   const scenarios = {};
@@ -123,7 +126,7 @@ export function circuitOptions(start = 0) {
   for (const phase of PHASES) {
     thresholds[`http_req_duration{phase:${phase}}`] = [latencyLimits[phase]];
 
-    for (const name of ['orders_confirmed', 'orders_fallback', 'orders_payment_unknown']) {
+    for (const name of ['orders_confirmed', 'orders_fallback', 'orders_payment_unknown', 'orders_payment_rejected']) {
       const key = `${name}{phase:${phase}}`;
       thresholds[key] = thresholds[key] || ['count>=0'];
     }
@@ -187,6 +190,24 @@ function currentPhase() {
   return 'recovered';
 }
 
+function verifiedRejection(body) {
+  if (body.error !== 'Payment rejected' || body.status !== 'FAILED' || !body.order_id) {
+    return false;
+  }
+  const id = body.order_id;
+  const [order, payment] = http.batch([
+    ['GET', `${ORDER_URL}/orders/${id}`, null, { timeout: '5s' }],
+    ['GET', `${PAYMENT_URL}/payments/orders/${id}`, null, { timeout: '5s' }],
+  ]);
+  const stored = readJson(order);
+  const charge = readJson(payment);
+  return order.status === 200 && payment.status === 200 &&
+    stored.order_id === id && stored.status === 'FAILED' &&
+    charge.order_id === id && charge.status === 'FAILED' &&
+    charge.payment?.order_id === id && charge.payment.status === 'FAILED' &&
+    Number(charge.payment.amount) === Number(stored.total_amount);
+}
+
 export function createOrder() {
   const phase = currentPhase();
   const faultWindow = phase === 'transition' || phase === 'degraded' || phase === 'recovery';
@@ -203,6 +224,9 @@ export function createOrder() {
 
   if (response.status === 201 && body.status === 'CONFIRMED') {
     outcome = 'confirmed';
+  } else if (faultWindow && FAULT_MODE === 'errors' && response.status === 502 &&
+             verifiedRejection(body)) {
+    outcome = 'rejected';
   } else if (response.status === 503 && body.error === FALLBACK_ERROR) {
     outcome = 'fallback';
     fallbackDuration.add(response.timings.duration, { phase });
@@ -218,8 +242,7 @@ export function createOrder() {
   stockFailures.add(Number(response.status === 409 && body.error === 'Insufficient stock'), { phase });
   transportFailures.add(Number(!response.status), { phase });
 
-  // A falha injetada admite apenas os dois 503 identificados acima.
-  // Qualquer outro erro continua a falhar o limiar orders_unexpected.
+  // Um 502 sem recusa confirmada nas duas APIs continua a falhar orders_unexpected.
   if (faultWindow) {
     check(response, {
       'confirmed or known payment failure during transition/fault/recovery': () => outcome !== 'unexpected',
@@ -250,6 +273,6 @@ export function degradePayment() {
 // Executa tambem quando o teste e abortado ou interrompido.
 export function teardown() {
   if (!configureFaults(NORMAL)) {
-    console.error('ATENCAO: repor manualmente o Payment (error_rate=0, delay_seconds=0)');
+    throw new Error('Falha ao repor o Payment. Repor manualmente error_rate=0 e delay_seconds=0.');
   }
 }

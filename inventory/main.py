@@ -44,9 +44,10 @@ def create_app(database_path: str | Path | None = None) -> FastAPI:
         repository.initialize()
         if catalog_url := os.getenv("CATALOG_URL"):
             await load_catalog_stock(repository, catalog_url)
-        app.state.inventory_service = InventoryService(repository)
-        app.state.metrics.repository = repository
-        yield
+        with repository.session():
+            app.state.inventory_service = InventoryService(repository)
+            app.state.metrics.repository = repository
+            yield
 
     app = FastAPI(title="TicketMEI Inventory", lifespan=lifespan)
     app.state.metrics = InventoryMetrics()

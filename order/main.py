@@ -157,39 +157,26 @@ if MAX_CHECKOUTS_PER_EVENT < 1:
     raise ValueError("MAX_CHECKOUTS_PER_EVENT must be positive")
 event_slots = WeakValueDictionary()
 
-# Sagas em curso por evento. Uma recusa de stock so e definitiva quando nenhuma
-# outra Saga do evento pode ainda libertar bilhetes (compensacao).
-STOCK_WAIT_SECONDS = float(os.getenv("STOCK_WAIT_SECONDS", "30"))
-event_inflight = {}
-event_waiters = {}
+# Apenas compras que já reservaram podem devolver bilhetes por compensação.
+STOCK_WAIT_SECONDS = float(os.getenv("STOCK_WAIT_SECONDS", "10"))
+held_reservations: dict[int, set[asyncio.Future]] = {}
 
 
-def _saga_started(event_id):
-    event_inflight[event_id] = event_inflight.get(event_id, 0) + 1
+def _finish_reservation(event_id, done):
+    holders = held_reservations[event_id]
+    holders.remove(done)
+    if not holders:
+        del held_reservations[event_id]
+    done.set_result(None)
 
 
-def _saga_finished(event_id):
-    count = event_inflight.get(event_id, 1) - 1
-    if count > 0:
-        event_inflight[event_id] = count
-    else:
-        event_inflight.pop(event_id, None)
-    for waiter in event_waiters.pop(event_id, []):
-        if not waiter.done():
-            waiter.set_result(None)
-
-
-async def _wait_for_stock(event_id):
-    """True se outra Saga do evento terminar (pode ter libertado stock); False se nao ha nenhuma."""
-    if event_inflight.get(event_id, 0) <= 1:
+async def _wait_for_stock(event_id, deadline):
+    remaining = deadline - time.monotonic()
+    holders = held_reservations.get(event_id)
+    if not holders or remaining <= 0:
         return False
-    waiter = asyncio.get_running_loop().create_future()
-    event_waiters.setdefault(event_id, []).append(waiter)
-    try:
-        await asyncio.wait_for(waiter, STOCK_WAIT_SECONDS)
-    except asyncio.TimeoutError:
-        return False
-    return True
+    done, _ = await asyncio.wait(holders, timeout=remaining, return_when=asyncio.FIRST_COMPLETED)
+    return bool(done)
 
 MAX_TICKETS_PER_ORDER = int(
     os.getenv("MAX_TICKETS_PER_ORDER", "4")
@@ -302,8 +289,6 @@ async def create_order(order: OrderCreate):
         # The context stack keeps the semaphore alive while requests use it.
         slots = event_slots.setdefault(order.event_id, asyncio.Semaphore(MAX_CHECKOUTS_PER_EVENT))
         await leases.enter_async_context(slots)
-        _saga_started(order.event_id)
-        leases.callback(_saga_finished, order.event_id)
         async with app.state.reservation_slots:
             price = await get_ticket_price(order.event_id)
             new_order = OrderResponse(
@@ -351,10 +336,14 @@ async def create_order(order: OrderCreate):
             # ----------------------------------
 
             try:
+                deadline = time.monotonic() + STOCK_WAIT_SECONDS
                 await reserve_for_saga(
                     new_order,
-                    lambda: _wait_for_stock(new_order.event_id),
+                    lambda: _wait_for_stock(new_order.event_id, deadline),
                 )
+                done = asyncio.get_running_loop().create_future()
+                held_reservations.setdefault(order.event_id, set()).add(done)
+                leases.callback(_finish_reservation, order.event_id, done)
 
             except InventoryStockError:
                 logger.info(

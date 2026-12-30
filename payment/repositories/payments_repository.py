@@ -27,10 +27,35 @@ class PaymentsRepository:
         # Writers of this process queue here instead of spinning in SQLite's busy
         # handler, whose unfair back-off gave multi-second waits under 20 writers.
         self._write_lock = threading.Lock()
+        self._connection_lock = threading.Lock()
+        self._shared: sqlite3.Connection | None = None
+
+    @contextmanager
+    def session(self):
+        """Reuse one connection for the app lifetime, never across simultaneous operations."""
+        with self._new_connection() as connection:
+            self._shared = connection
+            try:
+                yield
+            finally:
+                with self._connection_lock:
+                    self._shared = None
 
     @contextmanager
     def _connection(self):
-        connection = sqlite3.connect(self.database_path, timeout=5, isolation_level=None)
+        # Release before a simulated delay or any other await in the service.
+        with self._connection_lock:
+            if self._shared is not None:
+                yield self._shared
+                return
+        with self._new_connection() as connection:
+            yield connection
+
+    @contextmanager
+    def _new_connection(self):
+        connection = sqlite3.connect(
+            self.database_path, timeout=5, isolation_level=None, check_same_thread=False,
+        )
         try:
             connection.row_factory = sqlite3.Row
             connection.execute("PRAGMA foreign_keys=ON")

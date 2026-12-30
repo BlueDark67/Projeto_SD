@@ -19,7 +19,7 @@ async def create_order(
     _limit: None = Depends(enforce_rate_limit)
 ):
     try:
-        response = await create_order_in_service(order_data)
+        response = await create_order_in_service(request.app.state.http, order_data)
 
         return JSONResponse(
             status_code=response.status_code,
@@ -34,9 +34,9 @@ async def create_order(
 
 
 @router.get("/orders/{order_id}")
-async def get_order(order_id: UUID):
+async def get_order(request: Request, order_id: UUID):
     try:
-        response = await get_order_from_service(order_id)
+        response = await get_order_from_service(request.app.state.http, order_id)
 
         return JSONResponse(
             status_code=response.status_code,
