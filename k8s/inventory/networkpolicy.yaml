@@ -13,6 +13,9 @@ spec:
     - from:
         - podSelector:
             matchLabels:
+              app: inventory
+        - podSelector:
+            matchLabels:
               app: order
         - podSelector:
             matchLabels:

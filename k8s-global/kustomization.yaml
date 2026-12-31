@@ -36,7 +36,7 @@ patches:
         from: /spec/template/spec/containers/0/image
         path: /spec/template/spec/containers/1/image
   - target:
-      kind: Deployment
+      kind: Deployment|StatefulSet
     patch: |-
       - op: add
         path: /spec/template/spec/automountServiceAccountToken
@@ -58,7 +58,7 @@ patches:
           allowPrivilegeEscalation: false
           capabilities: {drop: ["ALL"]}
   - target:
-      kind: Deployment
+      kind: Deployment|StatefulSet
       name: api-gateway|catalog|order|notification|inventory|payment
     patch: |-
       - op: add

@@ -7,6 +7,23 @@ spec:
   type: ClusterIP
   selector:
     app: inventory
+    # Até existir consenso Raft, todas as reservas usam a mesma base SQLite.
+    statefulset.kubernetes.io/pod-name: inventory-0
+  ports:
+    - name: http
+      port: 8005
+      targetPort: http
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: inventory-headless
+  namespace: ticketmei
+spec:
+  clusterIP: None
+  publishNotReadyAddresses: true
+  selector:
+    app: inventory
   ports:
     - name: http
       port: 8005

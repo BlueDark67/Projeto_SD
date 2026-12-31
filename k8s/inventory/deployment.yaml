@@ -1,12 +1,12 @@
 apiVersion: apps/v1
-kind: Deployment
+kind: StatefulSet
 metadata:
   name: inventory
   namespace: ticketmei
 spec:
-  replicas: 1
-  strategy:
-    type: Recreate
+  serviceName: inventory-headless
+  replicas: 3
+  podManagementPolicy: Parallel
   selector:
     matchLabels:
       app: inventory
@@ -68,7 +68,12 @@ spec:
             periodSeconds: 10
             timeoutSeconds: 3
             failureThreshold: 5
-      volumes:
-        - name: inventory-data
-          persistentVolumeClaim:
-            claimName: inventory-data
+  volumeClaimTemplates:
+    - metadata:
+        name: inventory-data
+      spec:
+        accessModes:
+          - ReadWriteOnce
+        resources:
+          requests:
+            storage: 1Gi

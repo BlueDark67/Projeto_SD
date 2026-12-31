@@ -28,15 +28,17 @@ O Gateway usa o IP encaminhado pelo Traefik para limitar as compras a cinco pedi
 
 1. A primeira instalação regista [application.yaml](application.yaml) no Argo CD. A aplicação já está registada. Este ficheiro fica fora dos recursos que o Kustomize instala no namespace.
 2. O workflow do repositório publica as imagens alteradas no GHCR e atualiza cada `deployment.yaml` com a etiqueta do commit. O Argo CD sincroniza as alterações de `main` e corrige desvios automaticamente.
-3. Para validar os manifestos sem alterar o cluster, executar `kubectl kustomize k8s-global` na raiz do repositório. Para verificar a publicação, confirmar a revisão de `main`, os estados `Synced` e `Healthy` e os sete pods no Argo CD.
+3. Para validar os manifestos sem alterar o cluster, executar `kubectl kustomize k8s-global` na raiz do repositório. Para verificar a publicação, confirmar a revisão de `main`, os estados `Synced` e `Healthy` e os nove pods no Argo CD.
 
-Cada serviço usa uma réplica e a estratégia `Recreate`. Uma atualização pode interromper brevemente o serviço alterado. O Order, o Inventory e o Payment guardam as bases SQLite em diretórios separados do volume NFS `ticketmei-data` de 1 GiB. O Argo CD preserva o volume ao remover recursos. O catálogo vem de [events.json](catalog/events.json).
+O Inventory usa um StatefulSet de três réplicas e o Service headless `inventory-headless`. Cada pod monta o seu próprio diretório no volume NFS `ticketmei-data` de 1 GiB, de `inventory-0/` a `inventory-2/`. O Service `inventory:8005` aponta para `inventory-0` enquanto faltar o consenso Raft. Antes de atualizar, consultar as [indicações sobre os dados da fase 2](../README.md#inventory).
+
+Os restantes serviços usam uma réplica e a estratégia `Recreate`. O Order e o Payment guardam as bases SQLite em diretórios separados do mesmo volume NFS. O Argo CD preserva o volume ao remover recursos. O catálogo vem de [events.json](catalog/events.json).
 
 O Order e o Notification usam o vhost `/grupo05` do RabbitMQ da universidade. As credenciais vêm do Secret existente `grupo05-user-user-credentials` pelas chaves `username` e `password`. O Git contém apenas as referências a essas chaves.
 
 ## Monitorização
 
-O [ServiceMonitor](monitoring.yaml) com a etiqueta `release: kube-prometheus-stack` recolhe `/metrics` dos seis microsserviços, do coletor da fila e do redis-exporter a cada 15 segundos. A consulta `up{namespace="grupo05"}` deve devolver oito séries com valor 1 após sincronizar o Deployment e o Service do Redis. Até essa sincronização há sete alvos e os painéis de Redis ficam sem dados.
+O [ServiceMonitor](monitoring.yaml) com a etiqueta `release: kube-prometheus-stack` recolhe `/metrics` dos seis microsserviços, do coletor da fila e do redis-exporter a cada 15 segundos. A consulta `up{namespace="grupo05"}` deve devolver dez séries com valor 1, incluindo as três réplicas do Inventory descobertas pelo Service headless.
 
 O [coletor](notification/queue_metrics.py) reutiliza a imagem do Notification. A cada 10 segundos consulta passivamente a fila `order_created` por AMQP e mede as mensagens por entregar e os consumidores ligados. Mensagens entregues que aguardam confirmação ficam fora da contagem. Se a fila estiver indisponível, o coletor deixa de publicar esses valores até recuperar a ligação.
 

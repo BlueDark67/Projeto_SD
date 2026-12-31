@@ -259,7 +259,7 @@ docker run --rm --volume "${PWD}/k6:/scripts:ro" grafana/k6:0.54.0 run `
 | `catalog` | Deployment | 2 | ClusterIP 8001 | ConfigMap `catalog-events` |
 | `order` | Deployment (`Recreate`) | 1 | ClusterIP 8002 | Secret `rabbitmq-connection`, PVC `order-data` |
 | `payment` | Deployment (`Recreate`) | 1 | ClusterIP 8004 | ConfigMap, NetworkPolicy, PVC `payment-data` |
-| `inventory` | Deployment (`Recreate`) | 1 | ClusterIP 8005 | ConfigMap, NetworkPolicy, PVC `inventory-data` |
+| `inventory` | StatefulSet | 3 | ClusterIP e headless 8005 | ConfigMap, NetworkPolicy, um PVC por réplica |
 | `notification` | Deployment | 1 | ClusterIP 8003 | Secret `rabbitmq-connection` |
 | `rabbitmq` | StatefulSet | 1 | ClusterIP 5672, 15672, 15692 | Secret `rabbitmq-credentials`, ConfigMap de plugins |
 | `redis` | Deployment (com `redis_exporter`) | 1 | ClusterIP 6379, 9121 | Sem persistência |
@@ -670,7 +670,13 @@ Contrato da mensagem publicada pelo Order:
 
 Guarda o stock de bilhetes por evento (`event_id`, `total_tickets`, `available_tickets`) na sua própria base SQLite. O processo reutiliza uma ligação com acesso exclusivo durante cada operação. As reservas e libertações continuam a usar transações atómicas. Porta interna 8005. Pedidos, respostas e códigos de erro estão no [contrato HTTP](docs/inventory-api-contract.md).
 
-Em Compose, o Inventory está disponível em `inventory:8005` na rede interna. Em Kubernetes local, a NetworkPolicy permite ligações dos pods Order e Prometheus no namespace `ticketmei`. Nos dois ambientes, o Prometheus recolhe `/metrics` a cada 5 segundos. A consulta `up{job=~"inventory|order"}` deve devolver 1 para cada alvo ativo. Em Kubernetes local, os alvos são descobertos pelas anotações dos pods.
+Em Kubernetes local e global, o StatefulSet cria três pods em paralelo. O Service headless publica `inventory-0.inventory-headless`, `inventory-1.inventory-headless` e `inventory-2.inventory-headless` no namespace, mesmo durante o arranque. As réplicas podem comunicar entre si na porta 8005.
+
+**Fase 3 em curso.** Cada pod tem a sua base SQLite. Enquanto faltar o consenso Raft, o Service `inventory:8005` encaminha os pedidos apenas para `inventory-0` para evitar reservas em bases independentes. Se esse pod falhar, as compras ficam indisponíveis até recuperar. Remover o seletor `statefulset.kubernetes.io/pod-name` dos dois Services `inventory` quando os seguidores encaminharem escritas para o líder.
+
+**Atualização da fase 2.** Os novos volumes começam vazios. O PVC local `inventory-data` e o diretório global `inventory/` ficam preservados, sem migração automática. Se houver reservas a conservar, suspender as compras e migrar a base anterior para `inventory-0` antes de retomar o tráfego.
+
+Em Compose, o Inventory está disponível em `inventory:8005` na rede interna. Em Kubernetes local, a NetworkPolicy também permite ligações do Order e do Prometheus no namespace `ticketmei`. Nos dois ambientes, o Prometheus recolhe `/metrics` a cada 5 segundos. A consulta `up{job=~"inventory|order"}` deve devolver 1 para cada alvo ativo. Em Kubernetes local, os alvos são descobertos pelas anotações dos pods.
 
 As métricas `saga_transactions_initiated_total`, `saga_transactions_success_total`, `saga_transactions_aborted_total` e `saga_compensations_executed_total` pertencem ao orquestrador. São recolhidas pelo job `order`, que as expõe em `/metrics`. O checkout executa a Saga: reservar, pagar e confirmar, com compensação (`release`) quando o pagamento falha.
 
@@ -678,12 +684,13 @@ Em Compose e Kubernetes local, as regras `saga:transactions_initiated:rate1m`, `
 
 O dashboard **TicketMEI Saga e Inventory**, na pasta **Monitoring** do Grafana, mostra os totais no período selecionado, a percentagem de sucesso entre Sagas terminadas, as tentativas de compensação por resultado e o stock por evento. O painel de latência compara o p95 de Sagas bem-sucedidas e compensadas, da criação ao estado final, incluindo o tempo de recuperação.
 
-A CI publica `ticketmei-inventory` no GHCR e atualiza os manifestos dos dois clusters. Para verificar a imagem, o arranque e o volume no cluster local, execute os comandos seguintes.
+A CI publica `ticketmei-inventory` no GHCR e atualiza a imagem do StatefulSet em `inventory/deployment.yaml` nos dois clusters. Para verificar a instalação local, execute os comandos seguintes.
 
 ```sh
-kubectl -n ticketmei get deployment inventory -o jsonpath='{.spec.template.spec.containers[0].image}'
-kubectl -n ticketmei rollout status deployment/inventory --timeout=180s
-kubectl -n ticketmei get pvc inventory-data
+kubectl -n ticketmei rollout status statefulset/inventory --timeout=180s
+kubectl -n ticketmei get pods -l app=inventory -o wide
+kubectl -n ticketmei get service inventory inventory-headless
+kubectl -n ticketmei get pvc inventory-data-inventory-0 inventory-data-inventory-1 inventory-data-inventory-2
 ```
 
 | Endpoint | Função |
@@ -1089,7 +1096,7 @@ A suite completa usa o comando da secção anterior, com requirements-dev.txt. O
 |---|---|---|---|
 | Payment | Pagamentos (SQLite) em `/var/lib/payment` | PVC `payment-data` (1 GiB) | Volume `payment-data` |
 | Order | Compras (SQLite) | PVC `order-data` (1 GiB) | Volume `order-data` |
-| Inventory | Stock e reservas (SQLite), em /var/lib/inventory | PVC `inventory-data` (1 Gi) | Volume `inventory-data` |
+| Inventory | Stock e reservas (SQLite), em `/var/lib/inventory` | Um PVC `inventory-data-inventory-<ordinal>` (1 GiB) por pod | Volume `inventory-data` |
 | RabbitMQ | Estado do broker e mensagens duráveis | PVC `data-rabbitmq-0` (1 GiB), retido se o StatefulSet for removido | Volume `rabbitmq-data` |
 | Prometheus | Séries temporais (7 dias no Kubernetes) | PVC `prometheus-data` (2 GiB) | Volume `prometheus-data` |
 | Grafana | Utilizadores e estado | PVC `grafana-data` (1 GiB) | Volume `grafana-data` |

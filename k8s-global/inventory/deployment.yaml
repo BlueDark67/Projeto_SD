@@ -1,11 +1,11 @@
 apiVersion: apps/v1
-kind: Deployment
+kind: StatefulSet
 metadata:
   name: inventory
 spec:
-  replicas: 1
-  strategy:
-    type: Recreate
+  serviceName: inventory-headless
+  replicas: 3
+  podManagementPolicy: Parallel
   selector:
     matchLabels: {app: inventory}
   template:
@@ -21,11 +21,14 @@ spec:
             requests: {cpu: 70m, memory: 112Mi}
             limits: {cpu: 200m, memory: 256Mi}
           env:
+            - name: POD_NAME
+              valueFrom:
+                fieldRef: {fieldPath: metadata.name}
             - {name: CATALOG_URL, value: "http://catalog:8001"}
             - {name: SQLITE_JOURNAL_MODE, value: "DELETE"}
             - {name: INVENTORY_DATABASE_PATH, value: "/data/inventory.db"}
           volumeMounts:
-            - {name: data, mountPath: /data, subPath: inventory}
+            - {name: data, mountPath: /data, subPathExpr: "$(POD_NAME)"}
       volumes:
         - name: data
           persistentVolumeClaim:
@@ -35,10 +38,39 @@ apiVersion: v1
 kind: Service
 metadata:
   name: inventory
+spec:
+  selector:
+    app: inventory
+    # Até existir consenso Raft, todas as reservas usam a mesma base SQLite.
+    statefulset.kubernetes.io/pod-name: inventory-0
+  ports:
+    - {name: http, port: 8005, targetPort: http}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: inventory-headless
   labels:
     app: inventory
     ticketmei-metrics: enabled
 spec:
+  clusterIP: None
+  publishNotReadyAddresses: true
   selector: {app: inventory}
   ports:
     - {name: http, port: 8005, targetPort: http}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: inventory-peers
+spec:
+  podSelector:
+    matchLabels: {app: inventory}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels: {app: inventory}
+      ports:
+        - port: 8005

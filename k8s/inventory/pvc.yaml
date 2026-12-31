@@ -1,8 +1,11 @@
+# PVC da fase 2. Preservar a base anterior durante a transição para o StatefulSet.
 apiVersion: v1
 kind: PersistentVolumeClaim
 metadata:
   name: inventory-data
   namespace: ticketmei
+  annotations:
+    argocd.argoproj.io/sync-options: Prune=false,Delete=false
 spec:
   accessModes:
     - ReadWriteOnce
