@@ -28,6 +28,9 @@ spec:
   podSelector:
     matchLabels:
       app.kubernetes.io/part-of: ticketmei
+    # O Inventory tem regras de saída próprias em inventory-peers.
+    matchExpressions:
+      - {key: app, operator: NotIn, values: [inventory]}
   policyTypes: [Egress]
   egress:
     - to:

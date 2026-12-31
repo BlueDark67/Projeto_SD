@@ -17,6 +17,7 @@ spec:
           image: ghcr.io/bluedark67/ticketmei-inventory:sha-aafcfda12bb9cd406979b387807fc66f58240487
           ports:
             - {name: http, containerPort: 8005}
+            - {name: raft, containerPort: 8006}
           startupProbe:
             httpGet: {path: /livez, port: http}
             periodSeconds: 2
@@ -74,6 +75,7 @@ spec:
   selector: {app: inventory}
   ports:
     - {name: http, port: 8005, targetPort: http}
+    - {name: raft, port: 8006, targetPort: raft}
 ---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
@@ -82,10 +84,30 @@ metadata:
 spec:
   podSelector:
     matchLabels: {app: inventory}
-  policyTypes: [Ingress]
+  policyTypes: [Ingress, Egress]
   ingress:
     - from:
         - podSelector:
             matchLabels: {app: inventory}
       ports:
         - port: 8005
+        - {protocol: TCP, port: 8006}
+  egress:
+    - to:
+        - podSelector:
+            matchLabels: {app: inventory}
+      ports:
+        - port: 8005
+        - {protocol: TCP, port: 8006}
+    - to:
+        - podSelector:
+            matchLabels: {app: catalog}
+      ports:
+        - port: 8001
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+      ports:
+        - {protocol: UDP, port: 53}
+        - {protocol: TCP, port: 53}

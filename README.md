@@ -259,7 +259,7 @@ docker run --rm --volume "${PWD}/k6:/scripts:ro" grafana/k6:0.54.0 run `
 | `catalog` | Deployment | 2 | ClusterIP 8001 | ConfigMap `catalog-events` |
 | `order` | Deployment (`Recreate`) | 1 | ClusterIP 8002 | Secret `rabbitmq-connection`, PVC `order-data` |
 | `payment` | Deployment (`Recreate`) | 1 | ClusterIP 8004 | ConfigMap, NetworkPolicy, PVC `payment-data` |
-| `inventory` | StatefulSet | 3 | ClusterIP e headless 8005 | ConfigMap, NetworkPolicy, um PVC por réplica |
+| `inventory` | StatefulSet | 3 | ClusterIP 8005, headless 8005 e 8006 | ConfigMap, NetworkPolicy, um PVC por réplica |
 | `notification` | Deployment | 1 | ClusterIP 8003 | Secret `rabbitmq-connection` |
 | `rabbitmq` | StatefulSet | 1 | ClusterIP 5672, 15672, 15692 | Secret `rabbitmq-credentials`, ConfigMap de plugins |
 | `redis` | Deployment (com `redis_exporter`) | 1 | ClusterIP 6379, 9121 | Sem persistência |
@@ -670,7 +670,9 @@ Contrato da mensagem publicada pelo Order:
 
 Guarda o stock de bilhetes por evento (`event_id`, `total_tickets`, `available_tickets`) na sua própria base SQLite. O processo reutiliza uma ligação com acesso exclusivo durante cada operação. As reservas e libertações continuam a usar transações atómicas. Porta interna 8005. Pedidos, respostas e códigos de erro estão no [contrato HTTP](docs/inventory-api-contract.md).
 
-Em Kubernetes local e global, o StatefulSet cria três pods em paralelo. O Service headless publica `inventory-0.inventory-headless`, `inventory-1.inventory-headless` e `inventory-2.inventory-headless` no namespace, mesmo durante o arranque. As réplicas podem comunicar entre si na porta 8005.
+Em Kubernetes local e global, o StatefulSet cria três pods em paralelo. O Service headless publica `inventory-0.inventory-headless`, `inventory-1.inventory-headless` e `inventory-2.inventory-headless` no namespace, mesmo durante o arranque.
+
+A API HTTP usa a porta 8005. A porta TCP 8006 está reservada para o Raft e só aparece no Service headless. As NetworkPolicies permitem ligações nessa porta apenas entre pods com `app: inventory` no mesmo namespace. O Inventory também pode contactar as outras réplicas por HTTP, o Catalog na porta 8001 e o DNS do cluster em `kube-system` na porta 53 (UDP/TCP). O isolamento requer um plugin de rede que aplique NetworkPolicies.
 
 As sondas do Inventory são locais e assíncronas. Não consultam o stock, o líder ou o quórum. Durante uma eleição, o pod mantém-se pronto enquanto o serviço local estiver inicializado e responder, mesmo que as escritas estejam temporariamente indisponíveis. O Kubernetes marca o pod como indisponível após três falhas consecutivas de readiness (intervalo de 5 s) e reinicia o contentor após cinco falhas consecutivas de liveness (intervalo de 10 s).
 

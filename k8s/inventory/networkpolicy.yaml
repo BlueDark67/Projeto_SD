@@ -14,6 +14,12 @@ spec:
         - podSelector:
             matchLabels:
               app: inventory
+      ports:
+        - protocol: TCP
+          port: 8005
+        - protocol: TCP
+          port: 8006
+    - from:
         - podSelector:
             matchLabels:
               app: order
@@ -23,3 +29,41 @@ spec:
       ports:
         - protocol: TCP
           port: 8005
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: inventory-egress
+  namespace: ticketmei
+spec:
+  podSelector:
+    matchLabels:
+      app: inventory
+  policyTypes:
+    - Egress
+  egress:
+    - to:
+        - podSelector:
+            matchLabels:
+              app: inventory
+      ports:
+        - protocol: TCP
+          port: 8005
+        - protocol: TCP
+          port: 8006
+    - to:
+        - podSelector:
+            matchLabels:
+              app: catalog
+      ports:
+        - protocol: TCP
+          port: 8001
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+      ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53

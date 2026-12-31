@@ -28,3 +28,6 @@ spec:
     - name: http
       port: 8005
       targetPort: http
+    - name: raft
+      port: 8006
+      targetPort: raft
