@@ -408,12 +408,13 @@ Para demonstrar uma atualização automática:
 
 1. Altere o código de um serviço e faça push para `main`.
 2. Acompanhe o workflow no separador **Actions** do GitHub.
-3. Depois do commit `chore(k8s): update service images to sha-…`, o Argo CD sincroniza cada aplicação de acordo com a estratégia do respetivo Deployment.
-4. Confirme a nova imagem:
+3. Para o Inventory, o CI verifica a imagem do StatefulSet local e a do StatefulSet gerado por `kubectl kustomize k8s-global` antes de gravar os dois manifestos no mesmo commit `chore(k8s): update service images to sha-…`.
+4. As aplicações `ticketmei` e `grupo05-ticketmei` sincronizam automaticamente a partir de `main`. As alterações noutras branches chegam aos clusters após a integração em `main`. O StatefulSet atualiza os pods com `RollingUpdate`, sem `kubectl apply` nem reinício manual.
+5. No Argo CD, confirme que ambas as aplicações estão `Synced` e `Healthy` na revisão do commit automático. No cluster local, verifique que os três pods usam a etiqueta `sha-<SHA do commit de código>` publicada pelo CI.
 
    ```powershell
-   kubectl get pods -n ticketmei -w
-   kubectl get deployment api-gateway -n ticketmei -o jsonpath="{..image}"
+   kubectl -n ticketmei rollout status statefulset/inventory --timeout=180s
+   kubectl -n ticketmei get pods -l app=inventory -o custom-columns=NAME:.metadata.name,IMAGE:.spec.containers[0].image
    ```
 
 ## Serviços
@@ -700,7 +701,7 @@ Em Compose e Kubernetes local, as regras `saga:transactions_initiated:rate1m`, `
 
 O dashboard **TicketMEI Saga e Inventory**, na pasta **Monitoring** do Grafana, mostra os totais no período selecionado, a percentagem de sucesso entre Sagas terminadas, as tentativas de compensação por resultado e o stock por evento. O painel de latência compara o p95 de Sagas bem-sucedidas e compensadas, da criação ao estado final, incluindo o tempo de recuperação.
 
-A CI publica `ticketmei-inventory` no GHCR e atualiza a imagem do StatefulSet em `inventory/deployment.yaml` nos dois clusters. Para verificar a instalação local, execute os comandos seguintes.
+A CI publica `ticketmei-inventory` no GHCR e atualiza a imagem em [k8s/inventory/statefulset.yaml](k8s/inventory/statefulset.yaml) e [k8s-global/inventory/statefulset.yaml](k8s-global/inventory/statefulset.yaml). Para verificar a instalação local, execute os comandos seguintes.
 
 ```sh
 kubectl -n ticketmei rollout status statefulset/inventory --timeout=180s

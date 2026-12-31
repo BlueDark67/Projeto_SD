@@ -193,16 +193,7 @@ spec:
 
 ## 4. `.github/workflows/ci.yml`
 
-Acrescentar o Inventory nos mesmos sítios onde está o Payment:
-
-| Sítio | Acrescentar |
-|---|---|
-| `filters` | `inventory:` com `- 'inventory/**'` e `- 'k8s/inventory/deployment.yaml'` |
-| `env` do passo da matriz | `INVENTORY_CHANGED: ${{ steps.filter.outputs.inventory }}` |
-| Lista de `workflow_dispatch` | `{"service":"inventory","image":"ticketmei-inventory"}` |
-| Comando `jq` | `--arg inventory "$INVENTORY_CHANGED"` e a linha `if $inventory == "true" then …` (com vírgula na linha anterior) |
-| Dicionário `services` em Python | `"inventory": ("k8s/inventory/deployment.yaml", "ticketmei-inventory"),` |
-| `git add` do último passo | `k8s/inventory/deployment.yaml` |
+Na fase 3, o CI atualiza `inventory/statefulset.yaml` em `k8s/` e `k8s-global/`. A publicação e a verificação da sincronização automática estão descritas no [guia de CI/CD](../README.md#cicd).
 
 ## 5. Inicialização do stock
 

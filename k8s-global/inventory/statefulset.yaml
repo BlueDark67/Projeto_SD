@@ -6,6 +6,8 @@ spec:
   serviceName: inventory-headless
   replicas: 3
   podManagementPolicy: Parallel
+  updateStrategy:
+    type: RollingUpdate
   selector:
     matchLabels: {app: inventory}
   template:
