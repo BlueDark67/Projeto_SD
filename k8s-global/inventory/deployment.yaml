@@ -14,7 +14,7 @@ spec:
     spec:
       containers:
         - name: inventory
-          image: ghcr.io/bluedark67/ticketmei-inventory:sha-a1c9be03804f69731ddff54077d63f58cb418089
+          image: ghcr.io/bluedark67/ticketmei-inventory:sha-48513ee8d8f8e50cc436d50e4239a77d9d9cb9de
           ports:
             - {name: http, containerPort: 8005}
           resources:
