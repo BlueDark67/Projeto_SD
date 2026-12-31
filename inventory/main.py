@@ -47,7 +47,11 @@ def create_app(database_path: str | Path | None = None) -> FastAPI:
         with repository.session():
             app.state.inventory_service = InventoryService(repository)
             app.state.metrics.repository = repository
-            yield
+            try:
+                yield
+            finally:
+                app.state.inventory_service = None
+                app.state.metrics.repository = None
 
     app = FastAPI(title="TicketMEI Inventory", lifespan=lifespan)
     app.state.metrics = InventoryMetrics()

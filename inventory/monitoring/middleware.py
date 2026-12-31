@@ -11,7 +11,7 @@ class InventoryMetricsMiddleware:
         self.metrics = metrics
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
-        if scope["type"] != "http" or scope["path"] == "/metrics":
+        if scope["type"] != "http" or scope["path"] in ("/metrics", "/livez", "/readyz"):
             await self.app(scope, receive, send)
             return
 

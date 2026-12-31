@@ -266,7 +266,7 @@ docker run --rm --volume "${PWD}/k6:/scripts:ro" grafana/k6:0.54.0 run `
 | `prometheus` | Deployment | 1 | NodePort 30090 | ConfigMap, RBAC, PVC |
 | `grafana` | Deployment | 1 | NodePort 30300 | ConfigMaps de provisioning e dashboards, PVC |
 
-As startup, readiness e liveness probes usam `/metrics`. Com duas réplicas, o Gateway partilha os contadores do rate limiter através do Redis.
+O Inventory usa `/livez` para startup e liveness e `/readyz` para readiness. O Gateway partilha os contadores do rate limiter das duas réplicas através do Redis.
 
 ### Terminar a execução
 
@@ -672,6 +672,8 @@ Guarda o stock de bilhetes por evento (`event_id`, `total_tickets`, `available_t
 
 Em Kubernetes local e global, o StatefulSet cria três pods em paralelo. O Service headless publica `inventory-0.inventory-headless`, `inventory-1.inventory-headless` e `inventory-2.inventory-headless` no namespace, mesmo durante o arranque. As réplicas podem comunicar entre si na porta 8005.
 
+As sondas do Inventory são locais e assíncronas. Não consultam o stock, o líder ou o quórum. Durante uma eleição, o pod mantém-se pronto enquanto o serviço local estiver inicializado e responder, mesmo que as escritas estejam temporariamente indisponíveis. O Kubernetes marca o pod como indisponível após três falhas consecutivas de readiness (intervalo de 5 s) e reinicia o contentor após cinco falhas consecutivas de liveness (intervalo de 10 s).
+
 **Fase 3 em curso.** Cada pod tem a sua base SQLite. Enquanto faltar o consenso Raft, o Service `inventory:8005` encaminha os pedidos apenas para `inventory-0` para evitar reservas em bases independentes. Se esse pod falhar, as compras ficam indisponíveis até recuperar. Remover o seletor `statefulset.kubernetes.io/pod-name` dos dois Services `inventory` quando os seguidores encaminharem escritas para o líder.
 
 **Atualização da fase 2.** Os novos volumes começam vazios. O PVC local `inventory-data` e o diretório global `inventory/` ficam preservados, sem migração automática. Se houver reservas a conservar, suspender as compras e migrar a base anterior para `inventory-0` antes de retomar o tráfego.
@@ -699,6 +701,8 @@ kubectl -n ticketmei get pvc inventory-data-inventory-0 inventory-data-inventory
 | `POST /inventory/release` | Devolve os bilhetes de um `order_id` (compensação da Saga) |
 | `GET /inventory/{event_id}` | Consulta o stock de um evento |
 | `POST /inventory/stock` | Define o stock quando todos os bilhetes estão disponíveis. Caso contrário, devolve 409 `STOCK_IN_USE` |
+| `GET /livez` | Devolve 200 quando o servidor HTTP responde |
+| `GET /readyz` | Devolve 200 enquanto o serviço local estiver inicializado e 503 caso contrário |
 | `GET /metrics` | `inventory_requests_total`, `inventory_request_duration_seconds` e `inventory_available_tickets` |
 
 A reserva é uma transação `BEGIN IMMEDIATE` com um `UPDATE` condicional (`WHERE available_tickets >= ?`), por isso não há overbooking com pedidos concorrentes. Um `CHECK` na base garante `0 <= available_tickets <= total_tickets`. Um `release` de um `order_id` desconhecido fica registado, para recusar um `reserve` atrasado.

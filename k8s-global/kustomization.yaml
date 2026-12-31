@@ -58,8 +58,8 @@ patches:
           allowPrivilegeEscalation: false
           capabilities: {drop: ["ALL"]}
   - target:
-      kind: Deployment|StatefulSet
-      name: api-gateway|catalog|order|notification|inventory|payment
+      kind: Deployment
+      name: api-gateway|catalog|order|notification|payment
     patch: |-
       - op: add
         path: /spec/template/spec/containers/0/readinessProbe

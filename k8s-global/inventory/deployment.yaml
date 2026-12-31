@@ -17,6 +17,21 @@ spec:
           image: ghcr.io/bluedark67/ticketmei-inventory:sha-48513ee8d8f8e50cc436d50e4239a77d9d9cb9de
           ports:
             - {name: http, containerPort: 8005}
+          startupProbe:
+            httpGet: {path: /livez, port: http}
+            periodSeconds: 2
+            timeoutSeconds: 2
+            failureThreshold: 30
+          readinessProbe:
+            httpGet: {path: /readyz, port: http}
+            periodSeconds: 5
+            timeoutSeconds: 2
+            failureThreshold: 3
+          livenessProbe:
+            httpGet: {path: /livez, port: http}
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 5
           resources:
             requests: {cpu: 70m, memory: 112Mi}
             limits: {cpu: 200m, memory: 256Mi}
