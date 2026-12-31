@@ -188,7 +188,18 @@ Remove-Variable user, pass
 
 Se um Secret mudar com os pods já em execução, reinicie o Deployment correspondente (`kubectl rollout restart deployment/<nome> -n ticketmei`).
 
-### 2. Instalar o Argo CD e registar a aplicação
+### 2. Instalar o Prometheus Operator e o Argo CD
+
+No Docker Desktop, instalar o [Prometheus Operator](https://prometheus-operator.dev/docs/getting-started/installation/) uma vez, antes de o Argo CD sincronizar os recursos `Prometheus`, `PrometheusRule` e `ServiceMonitor`. O cluster global já tem operador.
+
+```powershell
+kubectl --context docker-desktop apply --server-side -f https://raw.githubusercontent.com/prometheus-operator/prometheus-operator/v0.85.0/bundle.yaml
+kubectl --context docker-desktop -n default rollout status deployment/prometheus-operator --timeout=300s
+```
+
+**Atualização do cluster local existente.** O novo Prometheus reutiliza o PVC `prometheus-data`. Para evitar dois processos a abrir a mesma base de dados, pausar a sincronização automática da aplicação no Argo CD antes de atualizar, executar `kubectl --context docker-desktop -n ticketmei scale deployment/prometheus --replicas=0` e aguardar que o pod termine. Retomar a sincronização com a revisão nova e a opção de prune ativa.
+
+Numa instalação nova, registar a aplicação depois de instalar o Argo CD.
 
 ```powershell
 kubectl create namespace argocd --dry-run=client -o yaml | kubectl apply -f -
@@ -263,7 +274,7 @@ docker run --rm --volume "${PWD}/k6:/scripts:ro" grafana/k6:0.54.0 run `
 | `notification` | Deployment | 1 | ClusterIP 8003 | Secret `rabbitmq-connection` |
 | `rabbitmq` | StatefulSet | 1 | ClusterIP 5672, 15672, 15692 | Secret `rabbitmq-credentials`, ConfigMap de plugins |
 | `redis` | Deployment (com `redis_exporter`) | 1 | ClusterIP 6379, 9121 | Sem persistência |
-| `prometheus` | Deployment | 1 | NodePort 30090 | ConfigMap, RBAC, PVC |
+| `prometheus` | StatefulSet gerido pelo Prometheus Operator | 1 | NodePort 30090 | ServiceMonitor, PrometheusRule, Secret de jobs, RBAC, PVC |
 | `grafana` | Deployment | 1 | NodePort 30300 | ConfigMaps de provisioning e dashboards, PVC |
 
 O Inventory usa `/livez` para startup e liveness e `/readyz` para readiness. O Gateway partilha os contadores do rate limiter das duas réplicas através do Redis.
@@ -281,6 +292,7 @@ kubectl delete application ticketmei -n argocd
 **Pausar (mantém os dados).** Pára todos os pods, mas preserva os PVCs (compras, mensagens do RabbitMQ, métricas do Prometheus e estado do Grafana) e os Secrets:
 
 ```powershell
+kubectl patch prometheus.monitoring.coreos.com ticketmei -n ticketmei --type merge -p 'spec: {replicas: 0}'
 kubectl scale deployment --all --replicas=0 -n ticketmei
 kubectl scale statefulset --all --replicas=0 -n ticketmei
 kubectl get pods -n ticketmei
@@ -680,7 +692,7 @@ As sondas do Inventory são locais e assíncronas. Não consultam o stock, o lí
 
 **Atualização da fase 2.** Os novos volumes começam vazios. O PVC local `inventory-data` e o diretório global `inventory/` ficam preservados, sem migração automática. Se houver reservas a conservar, suspender as compras e migrar a base anterior para `inventory-0` antes de retomar o tráfego.
 
-Em Compose, o Inventory está disponível em `inventory:8005` na rede interna. Em Kubernetes local, a NetworkPolicy também permite ligações do Order e do Prometheus no namespace `ticketmei`. Nos dois ambientes, o Prometheus recolhe `/metrics` a cada 5 segundos. A consulta `up{job=~"inventory|order"}` deve devolver 1 para cada alvo ativo. Em Kubernetes local, os alvos são descobertos pelas anotações dos pods.
+Em Compose, o Inventory está disponível em `inventory:8005` na rede interna. Em Kubernetes local, a NetworkPolicy também permite ligações do Order e do Prometheus no namespace `ticketmei`. Nos dois clusters o Prometheus descobre as três réplicas pelo Service headless.
 
 As métricas `saga_transactions_initiated_total`, `saga_transactions_success_total`, `saga_transactions_aborted_total` e `saga_compensations_executed_total` pertencem ao orquestrador. São recolhidas pelo job `order`, que as expõe em `/metrics`. O checkout executa a Saga: reservar, pagar e confirmar, com compensação (`release`) quando o pagamento falha.
 
@@ -733,15 +745,24 @@ O carregamento manual preserva as reservas e as vendas. Se houver bilhetes indis
 
 ## Monitorização
 
-O Prometheus recolhe métricas a cada 5 segundos.
+O Prometheus recolhe métricas a cada 5 segundos em Compose e no Kubernetes local. No cluster global o intervalo é de 15 segundos.
 
 | Origem | Docker Compose | Kubernetes |
 |---|---|---|
-| Serviços da aplicação | Jobs estáticos `api-gateway`, `catalog`, `order`, `notification` | Job `ticketmei-pods`, que descobre os pods com annotations `prometheus.io/*` |
+| Inventory | Job estático `inventory` | [ServiceMonitor local](k8s/inventory/servicemonitor.yaml) ou [ServiceMonitor global](k8s-global/monitoring.yaml) |
+| Restantes serviços da aplicação | Jobs estáticos | Job local `ticketmei-pods`, que descobre os pods com annotations `prometheus.io/*` |
 | RabbitMQ, métricas da fila | Job `rabbitmq` (`/metrics/detailed`) | Job `rabbitmq` (`/metrics/detailed`) |
 | RabbitMQ, métricas agregadas | Job `rabbitmq-overview` (`/metrics`) | Job `ticketmei-pods` (annotations do StatefulSet) |
 | Redis | — | Job `ticketmei-pods` (`redis_exporter`) |
 | Contentores | cAdvisor | cAdvisor do kubelet, através da API do Kubernetes |
+
+Para verificar a recolha do Inventory, executar a consulta seguinte em [Prometheus local](http://localhost:30090) ou no Grafana global, substituindo `ticketmei` por `grupo05`.
+
+```promql
+up{namespace="ticketmei", job="inventory", service="inventory-headless", endpoint="http"}
+```
+
+Esperam-se exatamente três séries com valor 1, uma por pod (`inventory-0`, `inventory-1` e `inventory-2`). O ServiceMonitor seleciona a porta `http` do Service headless. A porta Raft e o Service de clientes ficam fora da recolha.
 
 O Grafana configura automaticamente a datasource Prometheus e os dashboards da pasta **Monitoring**:
 

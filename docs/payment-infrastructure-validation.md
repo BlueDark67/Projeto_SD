@@ -26,7 +26,7 @@ Estado do checkout local, sem concluir nada sobre branches externas ou runtime:
 | [Compose](../docker-compose.yml) | Payment e volume ausentes; rede ticketmei-net existente | Serviço payment, volume persistente, endereço interno para Order e saúde/dependências adequadas. |
 | [Prometheus Compose](../prometheus.yml) | Sem alvo Payment; intervalo de recolha 5 s | Job payment com alvo payment:8004 e caminho /metrics. |
 | [Manifests](../k8s/) | Sem diretório Payment | Deployment, Service e PVC, segundo os requisitos abaixo. |
-| [Prometheus Kubernetes](../k8s/prometheus/configmap.yaml) | Descoberta de Pods por anotações; job recebe label app | Anotar o Pod Payment; evitar acrescentar um segundo alvo estático para o mesmo processo. |
+| [Prometheus Kubernetes](../k8s/prometheus/scrape-configs.yaml) | Descoberta de Pods por anotações; job recebe label app | Anotar o Pod Payment; evitar acrescentar um segundo alvo estático para o mesmo processo. |
 | [CI/CD](../.github/workflows/ci.yml) | Filtros/matrizes e atualização de manifests incluem apenas os quatro serviços antigos | Incluir Payment nos filtros, matrizes automática/manual, imagem GHCR, mapeamento de manifest e git add da atualização automática. |
 | [ArgoCD](../argocd/application.yaml) | main, caminho k8s recursivo, sincronização automática | Entregar manifests na revisão acompanhada e comprovar revisão sincronizada/saúde. |
 | [k6](../k6/load-test.js) | Espera 202/PENDING | Alinhar smoke tests com o novo contrato de Order antes de depender deste job para publicar imagens. |

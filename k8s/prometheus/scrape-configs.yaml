@@ -1,21 +1,12 @@
 apiVersion: v1
-kind: ConfigMap
+kind: Secret
 metadata:
-  name: prometheus-config
+  name: prometheus-scrape-configs
   namespace: ticketmei
-data:
-  prometheus.yml: |
-    global:
-      scrape_interval: 5s
-      evaluation_interval: 5s
-
-    rule_files:
-      - /etc/prometheus/ticketmei-rules.yml
-
-    scrape_configs:
+stringData:
+  jobs.yaml: |
       - job_name: ticketmei-pods
-        # Pod annotations select Inventory (:8005/metrics) and the Saga orchestrator
-        # Order (:8002/metrics). The app label below identifies each scrape job.
+        # Inventory is discovered separately by its ServiceMonitor.
         kubernetes_sd_configs:
           - role: pod
             namespaces:
@@ -92,8 +83,16 @@ data:
           - targets:
               - localhost:9090
 
-  # Keep in sync with prometheus-rules.yml (used by Docker Compose).
-  ticketmei-rules.yml: |
+---
+# Keep in sync with prometheus-rules.yml (used by Docker Compose).
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: ticketmei
+  namespace: ticketmei
+  labels:
+    release: ticketmei
+spec:
     groups:
       - name: payment
         rules:

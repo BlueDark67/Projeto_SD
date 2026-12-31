@@ -19,6 +19,9 @@ kind: Service
 metadata:
   name: inventory-headless
   namespace: ticketmei
+  labels:
+    app: inventory
+    ticketmei-metrics: enabled
 spec:
   clusterIP: None
   publishNotReadyAddresses: true

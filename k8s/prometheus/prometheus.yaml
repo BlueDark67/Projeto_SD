@@ -1,0 +1,45 @@
+apiVersion: monitoring.coreos.com/v1
+kind: Prometheus
+metadata:
+  name: ticketmei
+  namespace: ticketmei
+spec:
+  replicas: 1
+  image: prom/prometheus:v2.50.0
+  version: v2.50.0
+  serviceAccountName: prometheus
+  portName: http
+  podMetadata:
+    labels:
+      app: prometheus
+  serviceDiscoveryRole: EndpointSlice
+  serviceMonitorSelector:
+    matchLabels:
+      release: ticketmei
+  ruleSelector:
+    matchLabels:
+      release: ticketmei
+  additionalScrapeConfigs:
+    name: prometheus-scrape-configs
+    key: jobs.yaml
+  scrapeInterval: 5s
+  scrapeTimeout: 4s
+  evaluationInterval: 5s
+  retention: 7d
+  securityContext:
+    runAsNonRoot: true
+    runAsUser: 65534
+    fsGroup: 65534
+  resources:
+    requests: {cpu: 100m, memory: 256Mi}
+    limits: {cpu: "1", memory: 1Gi}
+  # Reutilizar o PVC do Deployment anterior no diretório de dados do Prometheus.
+  volumes:
+    - name: data
+      persistentVolumeClaim:
+        claimName: prometheus-data
+  containers:
+    - name: prometheus
+      volumeMounts:
+        - name: data
+          mountPath: /prometheus
